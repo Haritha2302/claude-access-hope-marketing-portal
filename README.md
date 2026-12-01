@@ -33,7 +33,7 @@ supabase/
 1. Create a new project (pick the **Mumbai** region for India).
 2. **SQL Editor:** paste and run `supabase/schema.sql`, then `supabase/seed.sql`.
 3. **Authentication → Sign In / Providers:** keep **Email** on and turn **off "Allow new users to sign up"**. Only people you add can log in.
-4. **Authentication → URL Configuration:** set **Site URL** to your GitHub Pages address, e.g. `https://haritha2302.github.io/hope-marketing-portal/`. Password-reset links go there.
+4. **Authentication → URL Configuration:** set **Site URL** to your GitHub Pages address, e.g. `https://haritha2302.github.io/claude-access-hope-marketing-portal/`. Password-reset links go there.
 5. **Project Settings → API:** copy the **Project URL** and the **anon public** key into `docs/config.js`.
 
 ### Add people
