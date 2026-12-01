@@ -34,7 +34,7 @@ supabase/
 2. **SQL Editor:** paste and run `supabase/schema.sql`, then `supabase/seed.sql`.
 3. **Authentication → Sign In / Providers:** keep **Email** on and turn **off "Allow new users to sign up"**. Only people you add can log in.
 4. **Authentication → URL Configuration:** set **Site URL** to your GitHub Pages address, e.g. `https://haritha2302.github.io/claude-access-hope-marketing-portal/`. Password-reset links go there.
-5. **Project Settings → API:** copy the **Project URL** and the **anon public** key into `docs/config.js`.
+5. Copy the project URL (**Integrations → Data API**, without `/rest/v1/`) and the **publishable key** (**Project Settings → API Keys**) into `docs/config.js`.
 
 ### Add people
 
