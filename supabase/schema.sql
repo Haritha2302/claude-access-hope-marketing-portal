@@ -194,6 +194,17 @@ create policy "clients approve" on public.approvals for insert with check (
   and exists (select 1 from campaigns c where c.id = campaign_id and c.client_id = approvals.client_id));
 create policy "agency tidies approvals" on public.approvals for delete using (is_agency());
 
+-- ───────── API access ─────────
+-- The project is created with "Automatically expose new tables" OFF, so we grant
+-- access explicitly: signed-in users only (RLS above still filters every row),
+-- the sync function's service role, and nothing at all for anonymous visitors.
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant all on all tables in schema public to service_role;
+revoke all on all tables in schema public from anon;
+grant execute on function public.is_agency(), public.is_member(uuid), public.member_role(uuid) to authenticated, service_role;
+revoke execute on function public.is_agency(), public.is_member(uuid), public.member_role(uuid) from anon, public;
+
 -- Keep updated_at fresh
 create or replace function public.touch() returns trigger language plpgsql as $$
 begin new.updated_at = now(); return new; end $$;
