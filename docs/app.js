@@ -1,0 +1,361 @@
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* ---------- constants ---------- */
+const STATUSES = ["Idea", "Planned", "In production", "Awaiting approval", "Live", "Completed", "Paused"];
+const CHANNELS = ["Instagram", "Facebook", "WhatsApp", "Google Business", "ChatGPT", "Print / magazine", "In-store / offline", "Website", "Influencer", "Other"];
+const KINDS = ["Boosted post", "Organic post", "Reel", "Story", "Print ad", "Offer / promotion", "Event", "Influencer visit", "Other"];
+const LEAD_ST = ["Enquiry", "Booked", "Visited / converted", "Lost"];
+const TRACK = [["manual", "Update by hand"], ["leads", "Count linked enquiries"], ["bookings", "Count linked bookings"], ["metric", "Latest linked number"]];
+const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal_notes", client: "clients" };
+
+/* ---------- state ---------- */
+let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
+const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [] };
+const now = new Date();
+let ym = [now.getFullYear(), now.getMonth()];
+
+/* ---------- helpers ---------- */
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const cls = (s) => String(s || "Idea").replace(/[^A-Za-z]+/g, "-");
+const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+const fmt = (n) => Number(n || 0).toLocaleString("en-IN");
+const fd = (d) => (d ? new Date(String(d).slice(0, 10) + "T00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
+const safeUrl = (u) => (/^https:\/\//.test(u || "") ? u : "");
+const today = () => new Date().toISOString().slice(0, 10);
+const mStart = () => new Date(ym[0], ym[1], 1), mEnd = () => new Date(ym[0], ym[1] + 1, 0);
+const inMonth = (d) => { if (!d) return false; const x = new Date(String(d).slice(0, 10) + "T00:00"); return x.getFullYear() === ym[0] && x.getMonth() === ym[1]; };
+const overlaps = (c) => { if (!c.start_date) return false; const s = new Date(c.start_date + "T00:00"), e = new Date((c.end_date || c.start_date) + "T00:00"); return s <= mEnd() && e >= mStart(); };
+const say = (t) => { const m = $("#msg"); m.textContent = t || ""; m.classList.toggle("hidden", !t); };
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const goalName = (id) => (D.goals.find((g) => g.id === id) || {}).title || "";
+const campName = (id) => (D.campaigns.find((c) => c.id === id) || {}).name || "";
+const canEditLead = (l) => isAgency || l.created_by === me?.id;
+
+/* ---------- auth ---------- */
+function showAuth(mode) {
+  $("#app").classList.add("hidden"); $("#auth").classList.remove("hidden");
+  $("#loginForm").classList.toggle("hidden", mode === "recover");
+  $("#newPassForm").classList.toggle("hidden", mode !== "recover");
+}
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("#lMsg").textContent = "Signing in…";
+  const { error } = await sb.auth.signInWithPassword({ email: $("#lEmail").value.trim(), password: $("#lPass").value });
+  $("#lMsg").textContent = error ? "That email and password don’t match. Try again or reset your password." : "";
+});
+$("#forgot").addEventListener("click", async () => {
+  const email = $("#lEmail").value.trim();
+  if (!email) { $("#lMsg").textContent = "Enter your email above first."; return; }
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $("#lMsg").textContent = error ? "Could not send the email: " + error.message : "If that email has an account, a reset link is on its way.";
+});
+$("#newPassForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { error } = await sb.auth.updateUser({ password: $("#nPass").value });
+  if (error) { $("#nMsg").textContent = error.message; return; }
+  $("#nMsg").textContent = "Password saved."; start();
+});
+$("#outBtn").addEventListener("click", () => sb.auth.signOut());
+$("#pwBtn").addEventListener("click", () => {
+  $("#frm").innerHTML = `<h2>Change password</h2><label>New password (at least 8 characters)<input id="cp" type="password" minlength="8" autocomplete="new-password"></label><div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="pri" id="cpSave">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+  $("#cpSave").onclick = async () => {
+    const p = $("#cp").value; if (p.length < 8) { $("#fErr").textContent = "Use at least 8 characters."; return; }
+    const { error } = await sb.auth.updateUser({ password: p });
+    if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); say("Password changed."); }
+  };
+});
+
+let started = false;
+sb.auth.onAuthStateChange((event, session) => {
+  if (event === "PASSWORD_RECOVERY") { showAuth("recover"); return; }
+  if (!session) { started = false; me = null; showAuth("login"); return; }
+  me = session.user;
+  if (!started && event !== "TOKEN_REFRESHED") { started = true; setTimeout(start, 0); }
+});
+
+/* ---------- loading ---------- */
+async function start() {
+  $("#auth").classList.add("hidden"); $("#app").classList.remove("hidden");
+  const [a, c, m] = await Promise.all([
+    sb.from("agency_admins").select("user_id").eq("user_id", me.id),
+    sb.from("clients").select("*").order("name"),
+    sb.from("memberships").select("client_id,role").eq("user_id", me.id),
+  ]);
+  isAgency = !!(a.data && a.data.length);
+  clients = c.data || []; memberships = m.data || [];
+  if (!clients.length) { $("#client").textContent = "No client linked to this login"; say("Your login works, but no client has been linked to it yet. Please contact the HOPE team."); return; }
+  const sel = $("#clientSel");
+  sel.innerHTML = clients.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+  sel.classList.toggle("hidden", clients.length < 2);
+  const saved = store.get("hope.client");
+  sel.value = clients.some((x) => x.id === saved) ? saved : clients[0].id;
+  await pick(sel.value);
+}
+$("#clientSel").addEventListener("change", (e) => pick(e.target.value));
+
+async function pick(id) {
+  cur = clients.find((x) => x.id === id); store.set("hope.client", id);
+  role = isAgency ? "agency" : (memberships.find((m) => m.client_id === id) || {}).role || "client";
+  await load(); route();
+}
+
+async function load() {
+  const id = cur.id, q = (t, o) => sb.from(t).select("*").eq("client_id", id).order(o || "id");
+  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time")];
+  if (isAgency) parts.push(q("internal_notes", "date"));
+  const r = await Promise.all(parts);
+  const bad = r.find((x) => x.error);
+  if (bad) say("Could not load everything: " + bad.error.message); else say("");
+  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.internal] = r.map((x) => x.data || []);
+  render();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && cur && !$("#dlg").open) load(); });
+
+/* ---------- maths ---------- */
+function goalCurrent(g) {
+  if (g.track === "leads") return D.leads.filter((l) => l.goal_id === g.id).length;
+  if (g.track === "bookings") return D.leads.filter((l) => l.goal_id === g.id && /Booked|Visited/.test(l.status || "")).length;
+  if (g.track === "metric") { const ms = D.metrics.filter((m) => m.goal_id === g.id).sort((a, b) => a.date.localeCompare(b.date)); return ms.length ? num(ms.at(-1).value) : num(g.baseline); }
+  return num(g.current_value);
+}
+function goalPct(g) { if (!num(g.target)) return 0; const b = num(g.baseline), t = num(g.target), c = goalCurrent(g); if (t === b) return c >= t ? 100 : 0; return Math.max(0, Math.min(100, ((c - b) / (t - b)) * 100)); }
+function results(c) {
+  const ms = D.meta.filter((m) => m.campaign_id === c.id);
+  const s = (k, mk) => num(c[k]) + ms.reduce((a, m) => a + num(m[mk]), 0);
+  return { reach: s("reach", "reach"), engagement: s("engagement", "engagement"), messages: s("messages", "messages"), leads: s("leads_count", "leads"), spend: ms.reduce((a, m) => a + num(m.spend), 0), meta: ms.length, synced: ms.map((m) => m.synced_at).sort().at(-1) };
+}
+function latestApprovals(cid) {
+  const by = new Map();
+  for (const a of D.approvals.filter((x) => x.campaign_id === cid)) by.set(a.user_id, a);
+  return [...by.values()];
+}
+
+/* ---------- render ---------- */
+function render() {
+  document.documentElement.style.setProperty("--acc", /^#[0-9a-f]{6}$/i.test(cur.accent || "") ? cur.accent : "#2f6b3a");
+  $("#client").textContent = cur.name; $("#tagline").textContent = cur.tagline || "";
+  document.title = cur.name + " · HOPE Marketing";
+  $("#mLabel").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const onTrack = D.goals.filter((g) => g.status === "On track" || g.status === "Achieved" || (g.status !== "At risk" && goalPct(g) >= 50)).length;
+  $("#kGoals").textContent = D.goals.length ? onTrack + " / " + D.goals.length : "–";
+  $("#kLive").textContent = D.campaigns.filter((c) => c.status === "Live" && overlaps(c)).length;
+  $("#kLeads").textContent = D.leads.filter((l) => inMonth(l.date)).length;
+  $("#kAppr").textContent = D.campaigns.filter((c) => c.status === "Awaiting approval").length;
+  $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
+  $("#editMeta").classList.toggle("hidden", !isAgency); $("#tabInt").classList.toggle("hidden", !isAgency);
+  renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); if (isAgency) renderInternal();
+}
+
+function renderGoals() {
+  $("#goals").innerHTML = D.goals.length ? D.goals.map((g) => {
+    const c = goalCurrent(g), p = goalPct(g), n = D.campaigns.filter((x) => x.goal_id === g.id).length;
+    const figure = num(g.target) ? `${fmt(c)} / ${fmt(g.target)}` : (c ? fmt(c) + " · " : "") + '<span class="small">target to be set</span>';
+    return `<div class="goal"><div class="top"><h3>${esc(g.title)}</h3><span class="num">${figure} <span class="small">${esc(g.unit)}</span></span></div>
+      <div class="meter" role="img" aria-label="${Math.round(p)}% of target"><i style="width:${p}%"></i></div>
+      <div class="small">${esc(g.description)}${g.due ? " · by " + fd(g.due) : ""} · ${n} campaign${n === 1 ? "" : "s"}${g.status ? " · " + esc(g.status) : ""} ${isAgency ? `<button class="ghost" data-edit="goal" data-id="${esc(g.id)}">Edit</button>` : ""}</div></div>`;
+  }).join("") : `<div class="empty">No goals yet.</div>`;
+}
+
+function renderTimeline() {
+  const days = mEnd().getDate(), cs = D.campaigns.filter(overlaps).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  $("#tlTitle").textContent = "Campaign calendar · " + mStart().toLocaleDateString("en-IN", { month: "long" });
+  const ticks = Array.from({ length: days }, (_, i) => `<span>${(i + 1) % 5 === 1 || i === days - 1 ? i + 1 : ""}</span>`).join("");
+  const t = now.getFullYear() === ym[0] && now.getMonth() === ym[1] ? ((now.getDate() - 0.5) / days) * 100 : -1;
+  const rows = cs.map((c) => {
+    const s = new Date(Math.max(new Date(c.start_date + "T00:00"), mStart())), e = new Date(Math.min(new Date((c.end_date || c.start_date) + "T00:00"), mEnd()));
+    const l = ((s.getDate() - 1) / days) * 100, w = ((e.getDate() - s.getDate() + 1) / days) * 100;
+    return `<div class="tl-row"><div class="lab" data-open="${esc(c.id)}" title="${esc(c.name)}">${esc(c.name)}</div><div class="track">${t >= 0 ? `<i class="today" style="left:${t}%"></i>` : ""}<div class="bar b-${cls(c.status)}" style="left:${l}%;width:${Math.max(w, 2.5)}%" data-open="${esc(c.id)}">${esc(c.status)}</div></div></div>`;
+  }).join("");
+  $("#timeline").innerHTML = `<div class="tl-days"><div></div><div class="track" style="height:auto">${ticks}</div></div>` + (rows || `<div class="empty" style="margin-top:8px">Nothing scheduled this month yet.</div>`);
+  const un = D.campaigns.filter((c) => !c.start_date && c.status !== "Completed");
+  $("#unsched").innerHTML = un.length ? "Not yet dated: " + un.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`).join(", ") : "";
+}
+
+function renderAppr() {
+  const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), box = $("#apprBox");
+  box.classList.toggle("hidden", !ps.length);
+  box.innerHTML = `<div class="notice"><b>${ps.length} item${ps.length === 1 ? "" : "s"} waiting for approval:</b> ${ps.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`).join(", ")}</div>`;
+}
+
+function campCard(c) {
+  const r = results(c), link = safeUrl(c.link), aps = latestApprovals(c.id);
+  const mine = aps.find((a) => a.user_id === me.id);
+  const canApprove = role === "client" && c.status === "Awaiting approval";
+  return `<article class="card" id="c-${esc(c.id)}"><div class="row" style="margin:0"><span class="st s-${cls(c.status)}">${esc(c.status)}</span>${isAgency ? `<button class="ghost" data-edit="campaign" data-id="${esc(c.id)}">Edit</button>` : ""}</div>
+  <h3>${esc(c.name)}</h3>
+  <div class="meta"><span>${esc(c.kind || "")}</span><span>${c.start_date ? fd(c.start_date) + (c.end_date && c.end_date !== c.start_date ? " – " + fd(c.end_date) : "") : "Dates to be set"}</span>${c.budget ? `<span>Budget ₹${fmt(c.budget)}${c.spent || r.spend ? " · spent ₹" + fmt(num(c.spent) + r.spend) : ""}</span>` : ""}</div>
+  ${(c.channels || []).length ? `<div class="chips">${c.channels.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>` : ""}
+  ${c.goal_id ? `<div class="small">Goal: ${esc(goalName(c.goal_id))}</div>` : ""}
+  ${c.brief ? `<p style="margin:0;white-space:pre-wrap">${esc(c.brief)}</p>` : ""}
+  ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative or post</a>` : ""}
+  ${r.reach || r.engagement || r.messages || r.leads ? `<div class="res"><div><b>${fmt(r.reach)}</b>reach</div><div><b>${fmt(r.engagement)}</b>engagement</div><div><b>${fmt(r.messages)}</b>messages</div><div><b>${fmt(r.leads)}</b>leads</div></div>${r.meta ? `<div class="small">Includes ${r.meta} Meta boost${r.meta === 1 ? "" : "s"}, synced ${esc(new Date(r.synced).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</div>` : ""}` : ""}
+  ${aps.map((a) => `<div class="resp"><b>${esc(a.by_email || "Client")}</b> ${a.decision === "approved" ? "approved" : "asked for changes"} · ${esc(new Date(a.created_at).toLocaleDateString("en-IN"))}${a.note ? `<br>${esc(a.note)}` : ""}</div>`).join("")}
+  ${canApprove ? `<div class="acts" style="justify-content:flex-start"><button class="pri" data-resp="approved" data-id="${esc(c.id)}">${mine && mine.decision === "approved" ? "Approved ✓" : "Approve"}</button><button data-resp="changes" data-id="${esc(c.id)}">Request changes</button></div>` : ""}
+  </article>`;
+}
+function renderCamps() {
+  const fs = $("#fStatus").value, gsel = $("#fGoal"), keep = gsel.value;
+  gsel.innerHTML = '<option value="">All goals</option>' + D.goals.map((g) => `<option value="${esc(g.id)}">${esc(g.title)}</option>`).join("");
+  gsel.value = keep; const fg = gsel.value;
+  const order = (s) => ["Awaiting approval", "Live", "In production", "Planned", "Idea", "Paused", "Completed"].indexOf(s);
+  const cs = D.campaigns.filter((c) => (!fs || c.status === fs) && (!fg || c.goal_id === fg)).sort((a, b) => order(a.status) - order(b.status) || (a.start_date || "z").localeCompare(b.start_date || "z"));
+  $("#camps").innerHTML = cs.length ? cs.map(campCard).join("") : `<div class="empty">No campaigns match.</div>`;
+}
+
+function renderMeta() {
+  const box = $("#metaBox");
+  if (!cur.meta_ad_account_id) {
+    box.innerHTML = isAgency ? `<div class="empty">Meta sync isn’t set up for this client yet. Add the ad account ID under “Edit client”.</div>` : `<div class="empty">Results from boosted posts will appear here once connected.</div>`;
+    return;
+  }
+  const ms = [...D.meta].sort((a, b) => String(b.start_time || "").localeCompare(String(a.start_time || "")));
+  if (!ms.length) { box.innerHTML = `<div class="empty">No boosts synced yet${isAgency ? " — press “Sync now”" : ""}.</div>`; return; }
+  const last = ms.map((m) => m.synced_at).sort().at(-1);
+  const opts = (sel) => `<option value="">— not linked —</option>` + D.campaigns.map((c) => `<option value="${esc(c.id)}"${c.id === sel ? " selected" : ""}>${esc(c.name)}</option>`).join("");
+  box.innerHTML = `<p class="small" style="margin-top:-6px">Last synced ${esc(new Date(last).toLocaleString("en-IN"))}. Figures are lifetime totals for each boost.</p>
+  <div class="panel" style="padding:6px 12px"><table class="stack"><thead><tr><th>Boost</th><th>Status</th><th class="n">Reach</th><th class="n">Clicks</th><th class="n">Messages</th><th class="n">Spend ₹</th><th>Plan campaign</th></tr></thead><tbody>
+  ${ms.map((m) => `<tr><td>${esc(m.name)}<div class="small">${fd(m.start_time)}</div></td><td>${esc(String(m.status || "").toLowerCase())}</td><td class="n">${fmt(m.reach)}</td><td class="n">${fmt(m.clicks)}</td><td class="n">${fmt(m.messages)}</td><td class="n">${fmt(Math.round(num(m.spend)))}</td><td>${isAgency ? `<select class="f" data-link="${esc(m.id)}" aria-label="Link to plan campaign">${opts(m.campaign_id)}</select>` : esc(campName(m.campaign_id))}</td></tr>`).join("")}
+  </tbody></table></div>`;
+}
+document.addEventListener("change", async (e) => {
+  const id = e.target.dataset?.link; if (!id) return;
+  const { error } = await sb.from("meta_campaigns").update({ campaign_id: e.target.value || null }).eq("id", id);
+  if (error) say("Could not link: " + error.message); else load();
+});
+$("#syncBtn").addEventListener("click", async () => {
+  const b = $("#syncBtn"); b.disabled = true; b.textContent = "Syncing…";
+  const { data, error } = await sb.functions.invoke("meta-sync", { body: { client_id: cur.id } });
+  b.disabled = false; b.textContent = "Sync now";
+  const r = data && data.result && data.result[cur.name];
+  if (error || (r && r.error)) say("Sync failed: " + (error?.message || r.error)); else { say(""); load(); }
+});
+
+function renderResults() {
+  const by = {}; for (const m of D.metrics) (by[m.name] = by[m.name] || []).push(m);
+  const keys = Object.keys(by);
+  $("#metrics").innerHTML = keys.length ? keys.map((k) => {
+    const a = by[k].sort((x, y) => x.date.localeCompare(y.date)), last = a.at(-1), prev = a.at(-2), max = Math.max(...a.map((x) => num(x.value)), 1), d = prev ? num(last.value) - num(prev.value) : null;
+    return `<div class="panel"><div class="small">${esc(k)}</div><div style="font:600 28px Outfit,sans-serif">${fmt(last.value)}</div><div class="small">${fd(last.date)}${d !== null ? ` · ${d >= 0 ? "+" : ""}${fmt(d)} vs ${fd(prev.date)}` : ""}</div><div class="spark">${a.slice(-12).map((x) => `<i style="height:${(num(x.value) / max) * 100}%" title="${esc(fd(x.date))}: ${esc(x.value)}"></i>`).join("")}</div>${isAgency ? `<button class="ghost" data-mlist="${esc(k)}">Edit entries</button>` : ""}</div>`;
+  }).join("") : `<div class="empty">No numbers tracked yet. Baselines (followers, footfall, average bill) go here first.</div>`;
+  const ls = [...D.leads].sort((a, b) => b.date.localeCompare(a.date)), mo = ls.filter((l) => inMonth(l.date));
+  const cnt = {}, src = {};
+  for (const l of mo) { cnt[l.status || "Enquiry"] = (cnt[l.status || "Enquiry"] || 0) + 1; src[l.source || "Unknown"] = (src[l.source || "Unknown"] || 0) + 1; }
+  $("#leadSum").innerHTML = Object.entries(cnt).map(([k, v]) => `<span class="chip"><b>${v}</b> ${esc(k)}</span>`).join("") + Object.entries(src).map(([k, v]) => `<span class="chip">${esc(k)}: ${v}</span>`).join("");
+  $("#leads").innerHTML = ls.length ? ls.map((l) => `<tr><td>${fd(l.date)}</td><td>${esc(l.source)}</td><td>${esc(campName(l.campaign_id))}</td><td>${esc(l.interest)}</td><td>${esc(l.status)}</td><td class="n">${l.value ? fmt(l.value) : ""}</td><td>${canEditLead(l) ? `<button class="ghost" data-edit="lead" data-id="${esc(l.id)}">Edit</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="7" class="small">No enquiries logged yet.</td></tr>`;
+}
+function renderUpdates() {
+  const us = [...D.updates].sort((a, b) => b.date.localeCompare(a.date));
+  const one = (u) => `<div class="upd"><div class="small">${fd(u.date)} ${isAgency ? `<button class="ghost" data-edit="update" data-id="${esc(u.id)}">Edit</button>` : ""}</div><h3>${esc(u.title)}</h3><p>${esc(u.body)}</p></div>`;
+  $("#updates").innerHTML = us.length ? us.map(one).join("") : `<div class="empty">No updates posted yet.</div>`;
+  $("#latestUpd").innerHTML = us.length ? one(us[0]) : `<div class="empty">The team’s weekly notes will appear here.</div>`;
+}
+function renderInternal() {
+  const ns = [...D.internal].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || String(b.date || "").localeCompare(String(a.date || "")));
+  $("#internal").innerHTML = ns.length ? ns.map((n) => `<div class="upd" style="${n.done ? "opacity:.55" : ""}"><div class="small">${esc(n.tag || "")}${n.date ? " · " + fd(n.date) : ""}${n.done ? " · done" : ""} <button class="ghost" data-edit="internal" data-id="${esc(n.id)}">Edit</button></div><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></div>`).join("") : `<div class="empty">No notes yet.</div>`;
+}
+
+/* ---------- forms ---------- */
+const goalOpts = () => [["", "— none —"], ...D.goals.map((g) => [g.id, g.title])];
+const campOpts = () => [["", "— none —"], ...D.campaigns.map((c) => [c.id, c.name])];
+const FORMS = {
+  goal: ["Goal", [["title", "Goal", "text"], ["description", "What success looks like", "textarea"], ["unit", "Unit (e.g. enquiries, ₹ avg bill)", "text"], ["baseline", "Starting point", "number"], ["target", "Target", "number"], ["track", "How progress is counted", "select", TRACK], ["current_value", "Current (if updated by hand)", "number"], ["due", "By date", "date"], ["status", "Status note", "select", ["", "On track", "At risk", "Achieved", "Not started"]], ["sort", "Sort order", "number"]]],
+  campaign: ["Campaign", [["name", "Name", "text"], ["status", "Status", "select", STATUSES], ["goal_id", "Goal it serves", "select", goalOpts], ["kind", "Type", "select", KINDS], ["channels", "Channels", "multi", CHANNELS], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["budget", "Budget ₹", "number"], ["spent", "Spent ₹ outside Meta (Meta spend is added automatically)", "number"], ["brief", "Brief / what’s planned", "textarea"], ["link", "Link to creative or post (https)", "text"], ["reach", "Reach (non-Meta, by hand)", "number"], ["engagement", "Engagement (by hand)", "number"], ["messages", "Messages / DMs (by hand)", "number"], ["leads_count", "Leads (by hand)", "number"]]],
+  lead: ["Enquiry", [["date", "Date", "date"], ["source", "Where they came from", "select", ["", ...CHANNELS, "Walk-in", "Referral", "Phone"]], ["campaign_id", "Campaign (if known)", "select", campOpts], ["goal_id", "Goal", "select", goalOpts], ["interest", "Interested in", "text"], ["status", "Status", "select", LEAD_ST], ["value", "Value ₹ (optional)", "number"], ["note", "Note (no names or numbers)", "textarea"]]],
+  metric: ["Tracked number", [["name", "Name (e.g. Instagram followers)", "text"], ["date", "Date", "date"], ["value", "Value", "number"], ["goal_id", "Goal", "select", goalOpts], ["note", "Note", "text"]]],
+  update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
+  internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
+  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour (#rrggbb)", "text"], ["meta_ad_account_id", "Meta ad account ID (act_…)", "text"]]],
+};
+const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
+let editing = null;
+
+function openForm(kind, id) {
+  const [title, fields] = FORMS[kind];
+  const src = kind === "client" ? cur : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
+  editing = { kind, id };
+  const field = ([k, l, t, o]) => {
+    const v = src[k] ?? "", opts = typeof o === "function" ? o() : o;
+    if (t === "textarea") return `<label>${l}<textarea name="${k}">${esc(v)}</textarea></label>`;
+    if (t === "select") return `<label>${l}<select name="${k}">${opts.map((x) => { const [a, b] = Array.isArray(x) ? x : [x, x || "—"]; return `<option value="${esc(a)}"${String(v) === String(a) ? " selected" : ""}>${esc(b)}</option>`; }).join("")}</select></label>`;
+    if (t === "multi") return `<fieldset style="border:0;padding:0;margin:0"><legend style="font-size:14px;font-weight:600;margin-bottom:4px">${l}</legend><div class="multi">${opts.map((x) => `<label><input type="checkbox" name="${k}" value="${esc(x)}"${(v || []).includes(x) ? " checked" : ""}>${esc(x)}</label>`).join("")}</div></fieldset>`;
+    if (t === "check") return `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="${k}"${v ? " checked" : ""} style="min-height:auto">${l}</label>`;
+    return `<label>${l}<input name="${k}" type="${t}" value="${esc(String(v).slice(0, t === "date" ? 10 : undefined))}"${t === "number" ? ' step="any"' : ""}></label>`;
+  };
+  const canDel = id && kind !== "client";
+  $("#frm").innerHTML = `<h2>${id ? "Edit" : "Add"} ${title.toLowerCase()}</h2>${fields.map(field).join("")}<div class="acts">${canDel ? '<button type="button" id="fDel" style="margin-right:auto;color:var(--bad)">Delete</button>' : ""}<button type="button" data-close>Cancel</button><button class="pri" type="submit">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+}
+
+$("#frm").addEventListener("submit", async (e) => {
+  e.preventDefault(); if (!editing) return;
+  const { kind, id } = editing, [, fields] = FORMS[kind], f = new FormData($("#frm")), o = {};
+  for (const [k, , t] of fields) {
+    if (t === "multi") o[k] = f.getAll(k);
+    else if (t === "check") o[k] = f.has(k);
+    else if (t === "number") { const x = f.get(k); o[k] = x === "" ? null : Number(x); }
+    else { const x = String(f.get(k) ?? "").trim(); o[k] = x === "" && (t === "date" || t === "select") ? null : x; }
+  }
+  if (o.link && !safeUrl(o.link)) { $("#fErr").textContent = "Links must start with https://"; return; }
+  if (o.accent && !/^#[0-9a-f]{6}$/i.test(o.accent)) { $("#fErr").textContent = "Colour must look like #2f6b3a"; return; }
+  const t = sb.from(TABLE[kind]);
+  const { error } = kind === "client" ? await t.update(o).eq("id", cur.id) : id ? await t.update(o).eq("id", id) : await t.insert({ ...o, client_id: cur.id });
+  if (error) { $("#fErr").textContent = "Could not save: " + error.message; return; }
+  $("#dlg").close();
+  if (kind === "client") { Object.assign(cur, o); }
+  load();
+});
+
+$("#frm").addEventListener("click", async (e) => {
+  if (e.target.matches("[data-close]")) $("#dlg").close();
+  if (e.target.id === "fDel") {
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete"; return; }
+    const { error } = await sb.from(TABLE[editing.kind]).delete().eq("id", editing.id);
+    if (error) $("#fErr").textContent = "Could not delete: " + error.message; else { $("#dlg").close(); load(); }
+  }
+  if (e.target.dataset.rsend) {
+    const { error } = await sb.from("approvals").insert({ client_id: cur.id, campaign_id: e.target.dataset.cid, decision: e.target.dataset.rsend, note: $("#rNote").value.trim() || null, by_email: me.email });
+    if (error) $("#fErr").textContent = "Could not send: " + error.message; else { $("#dlg").close(); load(); }
+  }
+});
+
+function openResp(cid, s) {
+  const c = D.campaigns.find((x) => x.id === cid) || {}; editing = null;
+  $("#frm").innerHTML = `<h2>${s === "approved" ? "Approve" : "Request changes"}: ${esc(c.name)}</h2><label>${s === "approved" ? "Any note (optional)" : "What should change?"}<textarea id="rNote"></textarea></label><div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${s === "approved" ? "pri" : "warn"}" data-rsend="${s}" data-cid="${esc(cid)}">${s === "approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+}
+function openMetricList(name) {
+  const ms = D.metrics.filter((m) => m.name === name).sort((a, b) => b.date.localeCompare(a.date)); editing = null;
+  $("#frm").innerHTML = `<h2>${esc(name)}</h2><table><tbody>${ms.map((m) => `<tr><td>${fd(m.date)}</td><td class="n">${fmt(m.value)}</td><td><button type="button" class="ghost" data-edit="metric" data-id="${esc(m.id)}">Edit</button></td></tr>`).join("")}</tbody></table><div class="acts"><button type="button" data-close>Close</button></div>`;
+  $("#dlg").showModal();
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-add],[data-edit],[data-open],[data-resp],[data-mlist]"); if (!t || !cur) return;
+  if (t.dataset.add) openForm(t.dataset.add);
+  else if (t.dataset.edit) { if ($("#dlg").open) $("#dlg").close(); openForm(t.dataset.edit, t.dataset.id); }
+  else if (t.dataset.resp) openResp(t.dataset.id, t.dataset.resp);
+  else if (t.dataset.mlist) openMetricList(t.dataset.mlist);
+  else if (t.dataset.open) {
+    e.preventDefault(); location.hash = "campaigns"; $("#fStatus").value = ""; $("#fGoal").value = ""; renderCamps();
+    setTimeout(() => { const el = document.getElementById("c-" + t.dataset.open); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.style.outline = "3px solid var(--warn)"; setTimeout(() => (el.style.outline = ""), 1800); } }, 60);
+  }
+});
+$("#editMeta").addEventListener("click", () => openForm("client"));
+$("#fStatus").innerHTML += STATUSES.map((s) => `<option>${s}</option>`).join("");
+$("#fStatus").addEventListener("change", renderCamps); $("#fGoal").addEventListener("change", renderCamps);
+$("#mPrev").addEventListener("click", () => { ym = ym[1] ? [ym[0], ym[1] - 1] : [ym[0] - 1, 11]; render(); });
+$("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 1] : [ym[0] + 1, 0]; render(); });
+
+/* ---------- routing ---------- */
+function route() {
+  let h = location.hash.slice(1);
+  if (!["overview", "campaigns", "results", "updates", "internal"].includes(h) || (h === "internal" && !isAgency)) h = "overview";
+  $$("section.view").forEach((s) => s.classList.toggle("on", s.id === "v-" + h));
+  $$("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === h));
+}
+window.addEventListener("hashchange", route);
+route();

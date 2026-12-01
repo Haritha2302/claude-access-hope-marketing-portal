@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>HOPE Marketing · Client Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Sign in -->
+<div class="auth hidden" id="auth">
+  <form id="loginForm">
+    <h2>HOPE Marketing</h2>
+    <p class="small" style="margin:0">Sign in to see your marketing plan and results.</p>
+    <label>Email<input id="lEmail" type="email" autocomplete="username" required></label>
+    <label>Password<input id="lPass" type="password" autocomplete="current-password" required></label>
+    <button class="pri" type="submit">Sign in</button>
+    <button class="linkbtn" type="button" id="forgot">Forgot password?</button>
+    <div id="lMsg" class="small" role="status"></div>
+  </form>
+  <form id="newPassForm" class="hidden">
+    <h2>Set a new password</h2>
+    <label>New password (at least 8 characters)<input id="nPass" type="password" autocomplete="new-password" minlength="8" required></label>
+    <button class="pri" type="submit">Save password</button>
+    <div id="nMsg" class="small" role="status"></div>
+  </form>
+</div>
+
+<!-- Portal -->
+<div id="app" class="hidden">
+<header class="band"><div class="wrap">
+  <div class="agency">
+    <span>HOPE Marketing · client portal <select class="f hidden" id="clientSel" aria-label="Choose client"></select></span>
+    <span><button id="mPrev" aria-label="Previous month">‹</button> <b id="mLabel"></b> <button id="mNext" aria-label="Next month">›</button>
+      <button id="editMeta" class="hidden">Edit client</button> <button id="pwBtn">Password</button> <button id="outBtn">Sign out</button></span>
+  </div>
+  <h1 id="client" style="margin-top:14px">Loading…</h1>
+  <p class="tagline" id="tagline"></p>
+  <div class="kpis">
+    <div class="kpi"><b id="kGoals">–</b><span>goals on track</span></div>
+    <div class="kpi"><b id="kLive">–</b><span>campaigns live this month</span></div>
+    <div class="kpi"><b id="kLeads">–</b><span>enquiries this month</span></div>
+    <div class="kpi"><b id="kAppr">–</b><span>waiting for approval</span></div>
+  </div>
+</div></header>
+<nav class="tabs"><div class="wrap">
+  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
+</div></nav>
+<main class="band"><div class="wrap">
+  <div id="msg" class="notice hidden" role="status"></div>
+
+  <section class="view" id="v-overview">
+    <div id="apprBox" class="hidden" style="margin-bottom:18px"></div>
+    <div class="grid2">
+      <div class="panel"><div class="row"><h2>Goals</h2><button class="pri adm hidden" data-add="goal">Add goal</button></div><div id="goals"></div></div>
+      <div class="panel"><div class="row"><h2>Latest update</h2><a href="#updates" class="small">All updates</a></div><div id="latestUpd"></div></div>
+    </div>
+    <div class="panel" style="margin-top:18px"><div class="row"><h2 id="tlTitle">Campaign calendar</h2><button class="pri adm hidden" data-add="campaign">Add campaign</button></div><div class="tl"><div class="tl-in" id="timeline"></div></div><div id="unsched" class="small" style="margin-top:10px"></div></div>
+  </section>
+
+  <section class="view" id="v-campaigns">
+    <div class="row"><h2>Campaigns</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="f" id="fStatus" aria-label="Filter by status"><option value="">All statuses</option></select><select class="f" id="fGoal" aria-label="Filter by goal"><option value="">All goals</option></select><button class="pri adm hidden" data-add="campaign">Add campaign</button></div></div>
+    <div class="cards" id="camps"></div>
+  </section>
+
+  <section class="view" id="v-results">
+    <div class="row"><h2>Boosted posts on Meta</h2><button class="adm hidden" id="syncBtn">Sync now</button></div>
+    <div id="metaBox" style="margin-bottom:22px"></div>
+    <div class="row"><h2>Tracked numbers</h2><button class="pri adm hidden" data-add="metric">Add a number</button></div>
+    <div class="metrics" id="metrics"></div>
+    <div class="row"><h2>Enquiries &amp; bookings</h2><button class="pri" data-add="lead">Log an enquiry</button></div>
+    <p class="small" style="margin-top:-6px">Source, interest and outcome only. Please don’t enter patient or customer names or phone numbers here.</p>
+    <div id="leadSum" class="chips" style="margin-bottom:10px"></div>
+    <div class="panel" style="padding:6px 12px"><table class="stack"><thead><tr><th>Date</th><th>Source</th><th>Campaign</th><th>Interest</th><th>Status</th><th class="n">Value ₹</th><th></th></tr></thead><tbody id="leads"></tbody></table></div>
+  </section>
+
+  <section class="view" id="v-updates">
+    <div class="row"><h2>Updates from the team</h2><button class="pri adm hidden" data-add="update">Post update</button></div>
+    <div class="panel" id="updates"></div>
+  </section>
+
+  <section class="view" id="v-internal">
+    <p class="small">Only the HOPE team can see this tab. Clients never see these notes.</p>
+    <div class="row"><h2>Internal notes &amp; to-dos</h2><button class="pri" data-add="internal">Add note</button></div>
+    <div class="panel" id="internal"></div>
+  </section>
+</div></main>
+</div>
+<dialog id="dlg"><form id="frm" method="dialog"></form></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
