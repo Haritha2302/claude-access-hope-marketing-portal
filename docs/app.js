@@ -15,7 +15,7 @@ const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "me
 
 /* ---------- state ---------- */
 let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
-const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [] };
+const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [], snaps: [], posts: [] };
 let urls = {};
 const now = new Date();
 let ym = [now.getFullYear(), now.getMonth()];
@@ -110,12 +110,12 @@ async function pick(id) {
 
 async function load() {
   const id = cur.id, q = (t, o) => sb.from(t).select("*").eq("client_id", id).order(o || "id");
-  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at")];
+  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at"), q("social_snapshots", "date"), q("social_posts", "posted_at")];
   if (isAgency) parts.push(q("internal_notes", "date"));
   const r = await Promise.all(parts);
   const bad = r.find((x) => x.error);
   if (bad) say("Could not load everything: " + bad.error.message); else say("");
-  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.documents, D.internal] = r.map((x) => x.data || []);
+  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.documents, D.snaps, D.posts, D.internal] = r.map((x) => x.data || []);
   await signUrls();
   render();
 }
@@ -166,7 +166,7 @@ function render() {
   $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
   $("#editMeta").classList.toggle("hidden", !isAgency); $("#addClient").classList.toggle("hidden", !isAgency);
   $("#upBtn").classList.toggle("hidden", !(isAgency || role === "client")); $("#tabInt").classList.toggle("hidden", !isAgency);
-  renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); if (isAgency) renderInternal();
+  renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
 }
 
 function renderGoals() {
@@ -245,12 +245,15 @@ document.addEventListener("change", async (e) => {
   const { error } = await sb.from("meta_campaigns").update({ campaign_id: e.target.value || null }).eq("id", id);
   if (error) say("Could not link: " + error.message); else load();
 });
-$("#syncBtn").addEventListener("click", async () => {
-  const b = $("#syncBtn"); b.disabled = true; b.textContent = "Syncing…";
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".syncNow"); if (!b || !cur) return;
+  $$(".syncNow").forEach((x) => { x.disabled = true; x.textContent = "Syncing…"; });
   const { data, error } = await sb.functions.invoke("meta-sync", { body: { client_id: cur.id } });
-  b.disabled = false; b.textContent = "Sync now";
-  const r = data && data.result && data.result[cur.name];
-  if (error || (r && r.error)) say("Sync failed: " + (error?.message || r.error)); else { say(""); load(); }
+  $$(".syncNow").forEach((x) => { x.disabled = false; x.textContent = "Sync now"; });
+  const r = (data && data.result && data.result[cur.name]) || {};
+  if (error) say("Sync failed: " + error.message);
+  else say(r.warnings && r.warnings.length ? "Synced, with notes: " + r.warnings.join(" · ") : "");
+  load();
 });
 
 function renderResults() {
@@ -351,6 +354,36 @@ function openDocReview(id, decision) {
   };
 }
 
+function renderSocial() {
+  const cards = [];
+  for (const [pf, label] of [["instagram", "Instagram"], ["facebook", "Facebook"]]) {
+    const a = D.snaps.filter((x) => x.platform === pf).sort((x, y) => x.date.localeCompare(y.date)); if (!a.length) continue;
+    const withF = a.filter((x) => x.followers != null), last = withF.at(-1);
+    const ago = (days) => { const t = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10); return [...withF].reverse().find((x) => x.date <= t); };
+    const w = ago(7), m = ago(30), max = Math.max(...withF.slice(-30).map((x) => num(x.followers)), 1), min = Math.min(...withF.slice(-30).map((x) => num(x.followers)));
+    const ch = (o, l) => (o && last ? `${num(last.followers) - num(o.followers) >= 0 ? "+" : ""}${fmt(num(last.followers) - num(o.followers))} in ${l}` : "");
+    const r7 = a.slice(-7).reduce((s, x) => s + num(x.reach), 0), r28 = a.slice(-28).reduce((s, x) => s + num(x.reach), 0), hasR = a.some((x) => x.reach != null);
+    cards.push(`<div class="panel"><div class="small">${label} followers</div><div style="font:600 28px Outfit,sans-serif">${last ? fmt(last.followers) : "–"}</div><div class="small">${[ch(w, "7 days"), ch(m, "30 days")].filter(Boolean).join(" · ") || (last ? "as of " + fd(last.date) : "")}</div>
+      <div class="spark">${withF.slice(-30).map((x) => `<i style="height:${max === min ? 60 : 15 + ((num(x.followers) - min) / (max - min)) * 85}%" title="${esc(fd(x.date))}: ${esc(fmt(x.followers))}"></i>`).join("")}</div></div>`);
+    if (hasR) cards.push(`<div class="panel"><div class="small">${label} reach (accounts reached)</div><div style="font:600 28px Outfit,sans-serif">${fmt(r7)}</div><div class="small">last 7 days · ${fmt(r28)} last 28 days</div>
+      <div class="spark">${a.slice(-28).map((x) => `<i style="height:${(num(x.reach) / Math.max(...a.slice(-28).map((y) => num(y.reach)), 1)) * 100}%" title="${esc(fd(x.date))}: ${esc(fmt(x.reach))}"></i>`).join("")}</div></div>`);
+  }
+  $("#socialCards").innerHTML = cards.join("") || `<div class="empty">No follower numbers yet. They fill in daily once the Meta sync is connected${isAgency ? ", or note them by hand" : ""}.</div>`;
+  const pf = $("#pPlat").value, days = +$("#pDays").value, sort = $("#pSort").value, since = new Date(Date.now() - days * 864e5).toISOString();
+  const ps = D.posts.filter((x) => (!pf || x.platform === pf) && (x.posted_at || "") >= since)
+    .sort((a, b) => (sort === "posted_at" ? String(b.posted_at).localeCompare(String(a.posted_at)) : num(b[sort]) - num(a[sort]))).slice(0, 24);
+  $("#posts").innerHTML = ps.length ? ps.map((x) => {
+    const th = safeUrl(x.thumbnail), link = safeUrl(x.permalink);
+    const stat = (v, l) => (v == null ? "" : `<div><b>${fmt(v)}</b>${l}</div>`);
+    return `<article class="card">${th ? `<a href="${esc(link || th)}" target="_blank" rel="noopener"><img src="${esc(th)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:100%;height:220px;object-fit:cover;border-radius:10px;background:var(--soft)"></a>` : ""}
+      <div class="row" style="margin:0"><span class="chip">${x.platform === "instagram" ? "Instagram" : "Facebook"} · ${esc(x.kind || "Post")}</span><span class="small">${fd(x.posted_at)}</span></div>
+      ${x.caption ? `<p style="margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${esc(x.caption)}</p>` : ""}
+      <div class="res">${stat(x.reach, "reach")}${stat(x.views, "views")}${stat(x.interactions, "interactions")}${stat(x.saves, "saves")}</div>
+      ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open post</a>` : ""}</article>`;
+  }).join("") : `<div class="empty">No posts in this period yet.</div>`;
+}
+["#pPlat", "#pDays", "#pSort"].forEach((id) => $(id).addEventListener("change", renderSocial));
+
 function renderInternal() {
   const ns = [...D.internal].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || String(b.date || "").localeCompare(String(a.date || "")));
   $("#internal").innerHTML = ns.length ? ns.map((n) => `<div class="upd" style="${n.done ? "opacity:.55" : ""}"><div class="small">${esc(n.tag || "")}${n.date ? " · " + fd(n.date) : ""}${n.done ? " · done" : ""} <button class="ghost" data-edit="internal" data-id="${esc(n.id)}">Edit</button></div><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></div>`).join("") : `<div class="empty">No notes yet.</div>`;
@@ -364,9 +397,10 @@ const FORMS = {
   campaign: ["Campaign", [["name", "Name", "text"], ["status", "Status", "select", STATUSES], ["goal_id", "Goal it serves", "select", goalOpts], ["kind", "Type", "select", KINDS], ["channels", "Channels", "multi", CHANNELS], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["budget", "Budget ₹", "number"], ["spent", "Spent ₹ outside Meta (Meta spend is added automatically)", "number"], ["brief", "Brief / what’s planned", "textarea"], ["link", "Link to creative or post (https)", "text"], ["reach", "Reach (non-Meta, by hand)", "number"], ["engagement", "Engagement (by hand)", "number"], ["messages", "Messages / DMs (by hand)", "number"], ["leads_count", "Leads (by hand)", "number"]]],
   lead: ["Enquiry", [["date", "Date", "date"], ["source", "Where they came from", "select", ["", ...CHANNELS, "Walk-in", "Referral", "Phone"]], ["campaign_id", "Campaign (if known)", "select", campOpts], ["goal_id", "Goal", "select", goalOpts], ["interest", "Interested in", "text"], ["status", "Status", "select", LEAD_ST], ["value", "Value ₹ (optional)", "number"], ["note", "Note (no names or numbers)", "textarea"]]],
   metric: ["Tracked number", [["name", "Name (e.g. Instagram followers)", "text"], ["date", "Date", "date"], ["value", "Value", "number"], ["goal_id", "Goal", "select", goalOpts], ["note", "Note", "text"]]],
+  snapshot: ["Numbers", [["platform", "Platform", "select", [["instagram", "Instagram"], ["facebook", "Facebook"]]], ["date", "Date", "date"], ["followers", "Followers", "number"], ["reach", "Reach that day (optional)", "number"]]],
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
-  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_ad_account_id", "Meta ad account ID (act_…)", "text"]]],
+  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
 const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
@@ -402,7 +436,12 @@ $("#frm").addEventListener("submit", async (e) => {
     else if (t === "number") { const x = f.get(k); o[k] = x === "" ? null : Number(x); }
     else { const x = String(f.get(k) ?? "").trim(); o[k] = x === "" && (t === "date" || t === "select") ? null : x; }
   }
-  if (o.meta_ad_account_id === "") o.meta_ad_account_id = null;
+  for (const k of ["meta_ad_account_id", "meta_page_id", "meta_ig_id"]) if (o[k] === "") o[k] = null;
+  if (kind === "snapshot") {
+    const { error } = await sb.from("social_snapshots").upsert({ ...o, client_id: cur.id, source: "manual" }, { onConflict: "client_id,platform,date" });
+    if (error) { $("#fErr").textContent = "Could not save: " + error.message; return; }
+    $("#dlg").close(); load(); return;
+  }
   if (o.link && !safeUrl(o.link)) { $("#fErr").textContent = "Links must start with https://"; return; }
   if (o.accent && !o.accent.startsWith("#")) o.accent = "#" + o.accent;
   if (o.accent && !/^#[0-9a-f]{6}$/i.test(o.accent)) { $("#fErr").textContent = "Colour must look like #2f6b3a"; return; }
@@ -483,7 +522,7 @@ $("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 
 /* ---------- routing ---------- */
 function route() {
   let h = location.hash.slice(1);
-  if (!["overview", "campaigns", "results", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency)) h = "overview";
+  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency)) h = "overview";
   $$("section.view").forEach((s) => s.classList.toggle("on", s.id === "v-" + h));
   $$("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === h));
 }

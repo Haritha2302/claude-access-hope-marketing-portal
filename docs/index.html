@@ -48,7 +48,7 @@
   </div>
 </div></header>
 <nav class="tabs"><div class="wrap">
-  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#documents" data-v="documents">Documents</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
+  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#social" data-v="social">Social</a><a href="#documents" data-v="documents">Documents</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
 </div></nav>
 <main class="band"><div class="wrap">
   <div id="msg" class="notice hidden" role="status"></div>
@@ -68,7 +68,7 @@
   </section>
 
   <section class="view" id="v-results">
-    <div class="row"><h2>Boosted posts on Meta</h2><button class="adm hidden" id="syncBtn">Sync now</button></div>
+    <div class="row"><h2>Boosted posts on Meta</h2><button class="adm hidden syncNow">Sync now</button></div>
     <div id="metaBox" style="margin-bottom:22px"></div>
     <div class="row"><h2>Tracked numbers</h2><button class="pri adm hidden" data-add="metric">Add a number</button></div>
     <div class="metrics" id="metrics"></div>
@@ -76,6 +76,16 @@
     <p class="small" style="margin-top:-6px">Source, interest and outcome only. Please don’t enter patient or customer names or phone numbers here.</p>
     <div id="leadSum" class="chips" style="margin-bottom:10px"></div>
     <div class="panel" style="padding:6px 12px"><table class="stack"><thead><tr><th>Date</th><th>Source</th><th>Campaign</th><th>Interest</th><th>Status</th><th class="n">Value ₹</th><th></th></tr></thead><tbody id="leads"></tbody></table></div>
+  </section>
+
+  <section class="view" id="v-social">
+    <div class="row"><h2>Followers &amp; reach</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="adm hidden" data-add="snapshot">Note numbers by hand</button><button class="adm hidden syncNow">Sync now</button></div></div>
+    <div class="metrics" id="socialCards"></div>
+    <div class="row" style="margin-top:8px"><h2>Top posts &amp; reels</h2><div style="display:flex;gap:8px;flex-wrap:wrap">
+      <select class="f" id="pPlat" aria-label="Platform"><option value="">Instagram + Facebook</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option></select>
+      <select class="f" id="pDays" aria-label="Period"><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="3650">All synced</option></select>
+      <select class="f" id="pSort" aria-label="Sort by"><option value="reach">By reach</option><option value="views">By views</option><option value="interactions">By interactions</option><option value="posted_at">Newest first</option></select></div></div>
+    <div class="cards" id="posts"></div>
   </section>
 
   <section class="view" id="v-documents">

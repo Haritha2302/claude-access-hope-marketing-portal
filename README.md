@@ -31,7 +31,7 @@ supabase/
 ## 1. Supabase (about 10 minutes)
 
 1. Create a new project (pick the **Mumbai** region for India).
-2. **SQL Editor:** paste and run `supabase/schema.sql`, then `supabase/seed.sql`, then each file in `supabase/migrations/` in number order.
+2. **SQL Editor:** paste and run `supabase/schema.sql`, then `supabase/seed.sql`, then each file in `supabase/migrations/` in number order (002, 003…).
 3. **Authentication → Sign In / Providers:** keep **Email** on and turn **off "Allow new users to sign up"**. Only people you add can log in.
 4. **Authentication → URL Configuration:** set **Site URL** to your GitHub Pages address, e.g. `https://haritha2302.github.io/claude-access-hope-marketing-portal/`. Password-reset links go there.
 5. Copy the project URL (**Integrations → Data API**, without `/rest/v1/`) and the **publishable key** (**Project Settings → API Keys**) into `docs/config.js`.
@@ -63,32 +63,81 @@ Client slugs are `ayurvedamritham` and `le-chaaya`.
 
 The anon key in `config.js` is designed to be public. The database rules decide what each login can see. Never put the `service_role` key in this repo.
 
-## 3. Meta sync
+## 3. Meta sync (boosts, followers, reach, top posts)
 
-**a. Token**
+Meta only lets an automated tool read Pages, Instagram accounts and ad accounts that sit in a **business portfolio**, the Meta Business Suite "business". It can't read anything that belongs only to a personal Facebook profile. Steps A–C get everything into one portfolio. D–F set up the automated reader. G–H connect it to the portal.
 
-1. In **Meta Business Settings → Users → System users**, add a system user (Admin).
-2. Under **Assign assets**, give it both ad accounts (Ayurvedamritham and Le Chaaya). *View performance* is enough.
-3. If you don't have a Meta app yet, create one at developers.facebook.com: type **Business**, linked to your business portfolio.
-4. Back on the system user, click **Generate new token**. Choose that app and the `ads_read` permission, and set the expiry to **Never**. Copy the token.
+**A. One business portfolio**
+1. Go to business.facebook.com/settings and pick the business HOPE works under, or create one.
+2. Under **Users → People**, invite your co-founder as an **Admin**. They need to be in the portfolio to bring the Le Chaaya Page in.
 
-**b. Ad account IDs:** in Ads Manager, the account dropdown shows each account's ID. In the portal, open each client → **Edit client** and paste it as `act_123…`.
+**B. Bring in the Pages and Instagram accounts**
 
-Boosts made from the Instagram or Facebook app also appear as campaigns in that ad account, so they are picked up too.
+- **Ayurvedamritham (a client's Page, admin through your personal profile):**
+  1. Go to **Accounts → Pages → Add → Request access to a Page** and pick the Page.
+  2. Approve the request from the Page's notifications, since you're its admin.
+  3. Your business now has access without owning the Page, which is right for a client. They can remove the access any time.
+- **Le Chaaya (your own brand, admin through your co-founder's profile):**
+  1. Your co-founder signs in.
+  2. They go to **Accounts → Pages → Add → Add a Page** and pick Le Chaaya. This moves the Page into your business. Their admin access is kept.
+- **Instagram (both clients):** each account must be a **Professional** account (Business or Creator) and linked to its Facebook Page.
+  1. Link it in the Instagram app: **Settings → Account type and tools / Accounts Centre → connect Facebook Page**.
+  2. Then add it under **Accounts → Instagram accounts → Add**.
 
-**c. Deploy the function.** Either option works:
+**C. Bring in the ad accounts that pay for your boosts**
 
-- **Dashboard:** **Edge Functions → Deploy a new function → Via editor**. Name it `meta-sync`, paste `supabase/functions/meta-sync/index.ts`, and turn **off "Enforce JWT verification"** (the function does its own check).
-- **CLI:** `supabase functions deploy meta-sync --no-verify-jwt`
+Boosting from the app still charges an ad account, usually a personal one. To find it, open adsmanager.facebook.com and switch accounts with the dropdown at the top left. Your boosts appear as campaigns.
+- **The account holding Ayurvedamritham's boosts:** if it's your personal ad account, add it via **Accounts → Ad accounts → Add → Add an ad account** and enter its ID. This move is permanent.
+- **The account holding Le Chaaya's boosts:** if it's your co-founder's personal ad account, your co-founder adds it the same way. Only the owner of a personal ad account can move it.
+- **If both brands' boosts go through the same account,** that's fine. Enter the same ad account on both clients. The sync tells them apart by which Page each boost promoted.
+- **You can skip C for now.** Followers, reach and top posts still sync without it. Only the boost results need it.
 
-**d. Secrets:** under **Edge Functions → Secrets**, add:
+**D. Create an app**
+1. Go to developers.facebook.com, then **My Apps → Create app**.
+2. Choose the **Business** type, or the use case that mentions managing business assets, Pages or ads. Link it to your business portfolio.
+3. You don't need to publish it.
 
-- `META_ACCESS_TOKEN`: the token from step a
-- `CRON_SECRET`: any long random string
+**E. Create the system user and give it access**
+1. In **Business Settings → Users → System users → Add**, name it `hope-portal-sync` with the role **Employee**.
+2. Click **Assign assets** and grant read-only access:
 
-**e. Schedule:** under **Database → Extensions**, enable `pg_cron` and `pg_net`. Then open `supabase/schedule-meta-sync.sql`, fill in your project ref and the CRON_SECRET, and run it. The sync runs daily at 06:00 IST.
+| Asset | What to tick |
+|---|---|
+| Both Pages | Insights / view performance (read-only options only) |
+| Both Instagram accounts | View insights / view performance |
+| Ad accounts from step C | View performance |
+| The app from step D | Develop app (or Manage app) |
 
-**f. Link boosts to campaigns:** press **Sync now** on the *Enquiries & results* tab. Each boost appears in a table. Pick which plan campaign it belongs to; its reach, messages, leads and spend then show on that campaign card for the client.
+**F. Generate the token**
+1. On the system user, click **Generate new token**.
+2. Pick the app and set the expiry to **Never**.
+3. Tick these permissions: `ads_read`, `pages_show_list`, `pages_read_engagement`, `read_insights`, `instagram_basic`, `instagram_manage_insights`, `business_management`.
+4. Copy the token. Meta shows it only once.
+
+Because the Pages and accounts belong to your own business, this normally works without Meta's app review. If Meta says a permission needs review, note which one and we'll work around it.
+
+**G. Deploy the sync**
+1. In Supabase, go to **Edge Functions → Deploy a new function → Via editor**.
+2. Name it `meta-sync` and paste `supabase/functions/meta-sync/index.ts`.
+3. Turn **off "Enforce JWT verification"**. The function checks who's calling itself.
+4. Under **Edge Functions → Secrets**, add `META_ACCESS_TOKEN` (the token) and `CRON_SECRET` (any long random string).
+
+**H. Connect each client and test**
+1. In the portal, open the client and click **Edit client**.
+2. Fill in the **Facebook Page ID** and the **ad account ID** (`act_…`). Leave the Instagram ID blank; the sync finds it from the Page.
+   - The Page ID is under the Page's **About → Page transparency**, or under Business Settings → Pages.
+3. Go to the **Social** tab and press **Sync now**. Any problem appears as a note at the top of the page.
+4. Once it works, enable `pg_cron` and `pg_net` (**Database → Extensions**). Fill in and run `supabase/schedule-meta-sync.sql` so it syncs daily at 06:00 IST. Each daily run adds a follower data point, so the trend builds up over time.
+
+**What syncs, and what doesn't**
+- **Synced:**
+  - boosts from Facebook and Instagram, including WhatsApp-button boosts (conversations count as messages)
+  - follower counts and daily reach for each Page and Instagram account
+  - the last ~25 Facebook posts and ~30 Instagram posts and reels, with reach, views, saves and interactions
+- **Not synced:**
+  - WhatsApp chats and bookings themselves. Log those as enquiries.
+  - follower history from before the first sync. Note older numbers by hand on the Social tab if you have them.
+- **Facebook Page reach:** Meta has been retiring and renaming some of these figures. If a figure shows blank after syncing, that number isn't available from Meta any more. Instagram figures are more stable.
 
 ## Clients, logos and documents
 
