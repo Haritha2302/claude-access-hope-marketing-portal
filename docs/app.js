@@ -85,9 +85,11 @@ async function start() {
     sb.from("clients").select("*").order("name"),
     sb.from("memberships").select("client_id,role").eq("user_id", me.id),
   ]);
+  const err = [a, c, m].find((x) => x.error);
+  if (err) { $("#client").textContent = "Could not load your access"; say("Database error: " + err.error.message + " — check that schema.sql ran completely."); return; }
   isAgency = !!(a.data && a.data.length);
   clients = c.data || []; memberships = m.data || [];
-  if (!clients.length) { $("#client").textContent = "No client linked to this login"; say("Your login works, but no client has been linked to it yet. Please contact the HOPE team."); return; }
+  if (!clients.length) { $("#client").textContent = "No client linked to this login"; say(isAgency ? "You’re signed in as HOPE team, but there are no clients in the database yet — run seed.sql." : `Signed in as ${me.email}, but this login isn’t linked to a client or to the HOPE team yet. Please contact the HOPE team.`); return; }
   const sel = $("#clientSel");
   sel.innerHTML = clients.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
   sel.classList.toggle("hidden", clients.length < 2);
