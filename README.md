@@ -31,7 +31,7 @@ supabase/
 ## 1. Supabase (about 10 minutes)
 
 1. Create a new project (pick the **Mumbai** region for India).
-2. **SQL Editor:** paste and run `supabase/schema.sql`, then `supabase/seed.sql`.
+2. **SQL Editor:** paste and run `supabase/schema.sql`, then `supabase/seed.sql`, then each file in `supabase/migrations/` in number order.
 3. **Authentication → Sign In / Providers:** keep **Email** on and turn **off "Allow new users to sign up"**. Only people you add can log in.
 4. **Authentication → URL Configuration:** set **Site URL** to your GitHub Pages address, e.g. `https://haritha2302.github.io/claude-access-hope-marketing-portal/`. Password-reset links go there.
 5. Copy the project URL (**Integrations → Data API**, without `/rest/v1/`) and the **publishable key** (**Project Settings → API Keys**) into `docs/config.js`.
@@ -89,6 +89,16 @@ Boosts made from the Instagram or Facebook app also appear as campaigns in that 
 **e. Schedule:** under **Database → Extensions**, enable `pg_cron` and `pg_net`. Then open `supabase/schedule-meta-sync.sql`, fill in your project ref and the CRON_SECRET, and run it. The sync runs daily at 06:00 IST.
 
 **f. Link boosts to campaigns:** press **Sync now** on the *Enquiries & results* tab. Each boost appears in a table. Pick which plan campaign it belongs to; its reach, messages, leads and spend then show on that campaign card for the client.
+
+## Clients, logos and documents
+
+- **New client:** **Add client** in the header (HOPE team only). Then add their logins as above, using the short id you gave them as the slug.
+- **Colour and logo:** **Edit client** has a colour picker and a logo upload.
+- **Documents tab:** upload briefs, brand material, photos and creatives.
+  - **Ask the client to review** puts the file in their approval list.
+  - **HOPE team only** hides a file from the client.
+  - Client logins can upload too, for example their own photos or brochures. Staff logins can't.
+  - Files are stored in the private Supabase Storage bucket `client-files`, with a 50 MB limit per file. The free plan includes 1 GB in total.
 
 ## Day-to-day
 

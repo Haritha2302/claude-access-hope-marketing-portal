@@ -36,9 +36,9 @@
   <div class="agency">
     <span>HOPE Marketing · client portal <select class="f hidden" id="clientSel" aria-label="Choose client"></select></span>
     <span><button id="mPrev" aria-label="Previous month">‹</button> <b id="mLabel"></b> <button id="mNext" aria-label="Next month">›</button>
-      <button id="editMeta" class="hidden">Edit client</button> <button id="pwBtn">Password</button> <button id="outBtn">Sign out</button></span>
+      <button id="addClient" class="hidden">Add client</button> <button id="editMeta" class="hidden">Edit client</button> <button id="pwBtn">Password</button> <button id="outBtn">Sign out</button></span>
   </div>
-  <h1 id="client" style="margin-top:14px">Loading…</h1>
+  <div style="display:flex;gap:16px;align-items:center;margin-top:14px"><img id="logo" class="hidden" alt="" style="width:64px;height:64px;object-fit:contain;background:#fff;border-radius:14px;padding:6px;flex:none"><h1 id="client">Loading…</h1></div>
   <p class="tagline" id="tagline"></p>
   <div class="kpis">
     <div class="kpi"><b id="kGoals">–</b><span>goals on track</span></div>
@@ -48,7 +48,7 @@
   </div>
 </div></header>
 <nav class="tabs"><div class="wrap">
-  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
+  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#documents" data-v="documents">Documents</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
 </div></nav>
 <main class="band"><div class="wrap">
   <div id="msg" class="notice hidden" role="status"></div>
@@ -76,6 +76,12 @@
     <p class="small" style="margin-top:-6px">Source, interest and outcome only. Please don’t enter patient or customer names or phone numbers here.</p>
     <div id="leadSum" class="chips" style="margin-bottom:10px"></div>
     <div class="panel" style="padding:6px 12px"><table class="stack"><thead><tr><th>Date</th><th>Source</th><th>Campaign</th><th>Interest</th><th>Status</th><th class="n">Value ₹</th><th></th></tr></thead><tbody id="leads"></tbody></table></div>
+  </section>
+
+  <section class="view" id="v-documents">
+    <div class="row"><h2>Documents</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="f" id="fCat" aria-label="Filter by category"><option value="">All categories</option></select><button class="pri hidden" id="upBtn">Upload files</button></div></div>
+    <p class="small" style="margin-top:-6px">Briefs, brand material, photos, creatives for review and reports. Files are stored privately; links expire after an hour.</p>
+    <div class="cards" id="docs"></div>
   </section>
 
   <section class="view" id="v-updates">

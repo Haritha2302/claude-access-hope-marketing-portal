@@ -72,3 +72,6 @@ dialog textarea{min-height:90px;resize:vertical}.multi{display:flex;flex-wrap:wr
 header select.f{background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.35);min-height:38px}
 header select.f option{color:#111}
 .ok{color:var(--acc);font-size:14px}
+.thumb{display:block;height:150px;border-radius:10px;background:var(--soft) center/cover no-repeat;border:1px solid var(--line)}
+.ficon{display:grid;place-items:center;height:150px;border-radius:10px;background:var(--soft);font:600 22px Outfit,sans-serif;color:var(--mute);text-decoration:none}
+input[type=color]{padding:4px;height:44px;width:80px}

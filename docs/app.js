@@ -9,11 +9,14 @@ const CHANNELS = ["Instagram", "Facebook", "WhatsApp", "Google Business", "ChatG
 const KINDS = ["Boosted post", "Organic post", "Reel", "Story", "Print ad", "Offer / promotion", "Event", "Influencer visit", "Other"];
 const LEAD_ST = ["Enquiry", "Booked", "Visited / converted", "Lost"];
 const TRACK = [["manual", "Update by hand"], ["leads", "Count linked enquiries"], ["bookings", "Count linked bookings"], ["metric", "Latest linked number"]];
+const DOC_CATS = ["Context", "Brand assets", "Creative for review", "Photos", "Reports", "Other"];
+const BUCKET = "client-files";
 const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal_notes", client: "clients" };
 
 /* ---------- state ---------- */
 let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
-const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [] };
+const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [] };
+let urls = {};
 const now = new Date();
 let ym = [now.getFullYear(), now.getMonth()];
 
@@ -78,7 +81,7 @@ sb.auth.onAuthStateChange((event, session) => {
 });
 
 /* ---------- loading ---------- */
-async function start() {
+async function start(prefer) {
   $("#auth").classList.add("hidden"); $("#app").classList.remove("hidden");
   const [a, c, m] = await Promise.all([
     sb.from("agency_admins").select("user_id").eq("user_id", me.id),
@@ -93,7 +96,7 @@ async function start() {
   const sel = $("#clientSel");
   sel.innerHTML = clients.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
   sel.classList.toggle("hidden", clients.length < 2);
-  const saved = store.get("hope.client");
+  const saved = prefer || store.get("hope.client");
   sel.value = clients.some((x) => x.id === saved) ? saved : clients[0].id;
   await pick(sel.value);
 }
@@ -107,15 +110,26 @@ async function pick(id) {
 
 async function load() {
   const id = cur.id, q = (t, o) => sb.from(t).select("*").eq("client_id", id).order(o || "id");
-  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time")];
+  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at")];
   if (isAgency) parts.push(q("internal_notes", "date"));
   const r = await Promise.all(parts);
   const bad = r.find((x) => x.error);
   if (bad) say("Could not load everything: " + bad.error.message); else say("");
-  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.internal] = r.map((x) => x.data || []);
+  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.documents, D.internal] = r.map((x) => x.data || []);
+  await signUrls();
   render();
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && cur && !$("#dlg").open) load(); });
+
+async function signUrls() {
+  const paths = [...D.documents.map((d) => d.path), cur.logo_path].filter(Boolean).filter((p) => !urls[p]);
+  if (!paths.length) return;
+  const { data } = await sb.storage.from(BUCKET).createSignedUrls(paths, 3600);
+  for (const x of data || []) if (x.signedUrl) urls[x.path] = x.signedUrl;
+  setTimeout(() => { urls = {}; }, 50 * 60 * 1000);
+}
+const fsize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
+const safeName = (n) => n.replace(/[^A-Za-z0-9._-]+/g, "-").slice(-80);
 
 /* ---------- maths ---------- */
 function goalCurrent(g) {
@@ -140,16 +154,19 @@ function latestApprovals(cid) {
 function render() {
   document.documentElement.style.setProperty("--acc", /^#[0-9a-f]{6}$/i.test(cur.accent || "") ? cur.accent : "#2f6b3a");
   $("#client").textContent = cur.name; $("#tagline").textContent = cur.tagline || "";
+  const lg = $("#logo"), lu = cur.logo_path && urls[cur.logo_path];
+  lg.classList.toggle("hidden", !lu); if (lu) lg.src = lu;
   document.title = cur.name + " · HOPE Marketing";
   $("#mLabel").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   const onTrack = D.goals.filter((g) => g.status === "On track" || g.status === "Achieved" || (g.status !== "At risk" && goalPct(g) >= 50)).length;
   $("#kGoals").textContent = D.goals.length ? onTrack + " / " + D.goals.length : "–";
   $("#kLive").textContent = D.campaigns.filter((c) => c.status === "Live" && overlaps(c)).length;
   $("#kLeads").textContent = D.leads.filter((l) => inMonth(l.date)).length;
-  $("#kAppr").textContent = D.campaigns.filter((c) => c.status === "Awaiting approval").length;
+  $("#kAppr").textContent = D.campaigns.filter((c) => c.status === "Awaiting approval").length + D.documents.filter((d) => d.review_status === "Needs review").length;
   $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
-  $("#editMeta").classList.toggle("hidden", !isAgency); $("#tabInt").classList.toggle("hidden", !isAgency);
-  renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); if (isAgency) renderInternal();
+  $("#editMeta").classList.toggle("hidden", !isAgency); $("#addClient").classList.toggle("hidden", !isAgency);
+  $("#upBtn").classList.toggle("hidden", !(isAgency || role === "client")); $("#tabInt").classList.toggle("hidden", !isAgency);
+  renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); if (isAgency) renderInternal();
 }
 
 function renderGoals() {
@@ -178,9 +195,9 @@ function renderTimeline() {
 }
 
 function renderAppr() {
-  const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), box = $("#apprBox");
-  box.classList.toggle("hidden", !ps.length);
-  box.innerHTML = `<div class="notice"><b>${ps.length} item${ps.length === 1 ? "" : "s"} waiting for approval:</b> ${ps.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`).join(", ")}</div>`;
+  const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), ds = D.documents.filter((d) => d.review_status === "Needs review"), box = $("#apprBox"), n = ps.length + ds.length;
+  box.classList.toggle("hidden", !n);
+  box.innerHTML = `<div class="notice"><b>${n} item${n === 1 ? "" : "s"} waiting for approval:</b> ${[...ps.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`), ...ds.map((d) => `<a href="#documents">${esc(d.name)}</a>`)].join(", ")}</div>`;
 }
 
 function campCard(c) {
@@ -255,6 +272,85 @@ function renderUpdates() {
   $("#updates").innerHTML = us.length ? us.map(one).join("") : `<div class="empty">No updates posted yet.</div>`;
   $("#latestUpd").innerHTML = us.length ? one(us[0]) : `<div class="empty">The team’s weekly notes will appear here.</div>`;
 }
+function renderDocs() {
+  const sel = $("#fCat"); if (sel.options.length < 2) sel.innerHTML += DOC_CATS.map((c) => `<option>${c}</option>`).join("");
+  const fc = sel.value, ds = D.documents.filter((d) => !fc || d.category === fc).sort((a, b) => (b.review_status === "Needs review") - (a.review_status === "Needs review") || b.created_at.localeCompare(a.created_at));
+  $("#docs").innerHTML = ds.length ? ds.map((d) => {
+    const u = safeUrl(urls[d.path]), img = /^image\//.test(d.mime || ""), ext = (d.name.split(".").pop() || "file").slice(0, 5).toUpperCase();
+    const st = d.review_status ? `<span class="st ${d.review_status === "Approved" ? "s-Live" : d.review_status === "Needs review" ? "s-Awaiting-approval" : "s-Paused"}">${esc(d.review_status)}</span>` : "";
+    const canReview = d.review_status === "Needs review" && role === "client";
+    return `<article class="card">${u ? (img ? `<a class="thumb" href="${esc(u)}" target="_blank" rel="noopener" style="background-image:url('${esc(u)}')" aria-label="Open ${esc(d.name)}"></a>` : `<a class="ficon" href="${esc(u)}" target="_blank" rel="noopener">${esc(ext)}</a>`) : `<div class="ficon">${esc(ext)}</div>`}
+      <div class="row" style="margin:0"><span class="chip">${esc(d.category || "Other")}</span>${st}${d.internal ? '<span class="chip">HOPE only</span>' : ""}</div>
+      <h3 style="overflow-wrap:anywhere">${esc(d.name)}</h3>
+      <div class="small">${d.size ? fsize(d.size) + " · " : ""}${esc(d.by_email || "")} · ${fd(d.created_at)}</div>
+      ${d.note ? `<p style="margin:0;white-space:pre-wrap">${esc(d.note)}</p>` : ""}
+      ${d.review_note || d.reviewed_by_email ? `<div class="resp"><b>${esc(d.reviewed_by_email || "")}</b> ${esc(d.review_status || "")}${d.review_note ? "<br>" + esc(d.review_note) : ""}</div>` : ""}
+      <div class="acts" style="justify-content:flex-start">${u ? `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none">Open</a>` : ""}
+      ${canReview ? `<button class="pri" data-drev="Approved" data-id="${esc(d.id)}">Approve</button><button data-drev="Changes requested" data-id="${esc(d.id)}">Request changes</button>` : ""}
+      ${isAgency ? `<button class="ghost" data-dedit="${esc(d.id)}">Edit</button>` : ""}</div></article>`;
+  }).join("") : `<div class="empty">No documents yet.</div>`;
+}
+$("#fCat").addEventListener("change", renderDocs);
+
+function openUpload() {
+  editing = null;
+  $("#frm").innerHTML = `<h2>Upload files</h2><label>Files (up to 50 MB each)<input type="file" id="upFiles" multiple></label>
+    <label>Category<select id="upCat">${DOC_CATS.map((c) => `<option>${c}</option>`).join("")}</select></label>
+    <label>Note (optional)<textarea id="upNote"></textarea></label>
+    ${isAgency ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="upRev" style="min-height:auto">Ask the client to review</label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="upInt" style="min-height:auto">HOPE team only (client can’t see it)</label>` : ""}
+    <div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="pri" id="upGo">Upload</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+  $("#upGo").onclick = async () => {
+    const files = [...$("#upFiles").files]; if (!files.length) { $("#fErr").textContent = "Choose at least one file."; return; }
+    const btn = $("#upGo"); btn.disabled = true;
+    const internal = !!($("#upInt") && $("#upInt").checked), review = !!($("#upRev") && $("#upRev").checked) && !internal;
+    for (const [i, f] of files.entries()) {
+      if (f.size > 52428800) { $("#fErr").textContent = f.name + " is over 50 MB."; continue; }
+      btn.textContent = `Uploading ${i + 1} of ${files.length}…`;
+      const path = `${cur.id}/docs/${Date.now()}-${safeName(f.name)}`;
+      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || undefined });
+      if (up.error) { $("#fErr").textContent = "Upload failed: " + up.error.message; btn.disabled = false; btn.textContent = "Upload"; return; }
+      const ins = await sb.from("documents").insert({ client_id: cur.id, name: f.name, path, mime: f.type || null, size: f.size, category: $("#upCat").value, note: $("#upNote").value.trim() || null, internal, review_status: review ? "Needs review" : null, by_email: me.email });
+      if (ins.error) { $("#fErr").textContent = "Saved the file but not its details: " + ins.error.message; btn.disabled = false; btn.textContent = "Upload"; return; }
+    }
+    $("#dlg").close(); load();
+  };
+}
+$("#upBtn").addEventListener("click", openUpload);
+
+function openDocEdit(id) {
+  const d = D.documents.find((x) => x.id === id); if (!d) return; editing = null;
+  $("#frm").innerHTML = `<h2>Edit document</h2><p class="small" style="margin:0;overflow-wrap:anywhere">${esc(d.name)}</p>
+    <label>Category<select id="deCat">${DOC_CATS.map((c) => `<option${c === d.category ? " selected" : ""}>${c}</option>`).join("")}</select></label>
+    <label>Note<textarea id="deNote">${esc(d.note)}</textarea></label>
+    <label>Review<select id="deRev">${[["", "No review needed"], ["Needs review", "Needs review"], ["Approved", "Approved"], ["Changes requested", "Changes requested"]].map(([v, l]) => `<option value="${v}"${(d.review_status || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="deInt" style="min-height:auto"${d.internal ? " checked" : ""}>HOPE team only</label>
+    <div class="acts"><button type="button" id="deDel" style="margin-right:auto;color:var(--bad)">Delete</button><button type="button" data-close>Cancel</button><button type="button" class="pri" id="deSave">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+  $("#deSave").onclick = async () => {
+    const internal = $("#deInt").checked, rv = internal ? null : $("#deRev").value || null;
+    const patch = { category: $("#deCat").value, note: $("#deNote").value.trim() || null, internal, review_status: rv };
+    if (rv === "Needs review" && d.review_status !== "Needs review") Object.assign(patch, { review_note: null, reviewed_by_email: null, reviewed_at: null });
+    const { error } = await sb.from("documents").update(patch).eq("id", id);
+    if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); load(); }
+  };
+  $("#deDel").onclick = async (e) => {
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete"; return; }
+    await sb.storage.from(BUCKET).remove([d.path]);
+    const { error } = await sb.from("documents").delete().eq("id", id);
+    if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); load(); }
+  };
+}
+function openDocReview(id, decision) {
+  const d = D.documents.find((x) => x.id === id) || {}; editing = null;
+  $("#frm").innerHTML = `<h2>${decision === "Approved" ? "Approve" : "Request changes"}: ${esc(d.name)}</h2><label>${decision === "Approved" ? "Any note (optional)" : "What should change?"}<textarea id="drNote"></textarea></label><div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${decision === "Approved" ? "pri" : "warn"}" id="drGo">${decision === "Approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+  $("#drGo").onclick = async () => {
+    const { error } = await sb.rpc("review_document", { doc: id, decision, note: $("#drNote").value.trim() });
+    if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); load(); }
+  };
+}
+
 function renderInternal() {
   const ns = [...D.internal].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || String(b.date || "").localeCompare(String(a.date || "")));
   $("#internal").innerHTML = ns.length ? ns.map((n) => `<div class="upd" style="${n.done ? "opacity:.55" : ""}"><div class="small">${esc(n.tag || "")}${n.date ? " · " + fd(n.date) : ""}${n.done ? " · done" : ""} <button class="ghost" data-edit="internal" data-id="${esc(n.id)}">Edit</button></div><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></div>`).join("") : `<div class="empty">No notes yet.</div>`;
@@ -270,24 +366,27 @@ const FORMS = {
   metric: ["Tracked number", [["name", "Name (e.g. Instagram followers)", "text"], ["date", "Date", "date"], ["value", "Value", "number"], ["goal_id", "Goal", "select", goalOpts], ["note", "Note", "text"]]],
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
-  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour (#rrggbb)", "text"], ["meta_ad_account_id", "Meta ad account ID (act_…)", "text"]]],
+  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_ad_account_id", "Meta ad account ID (act_…)", "text"]]],
+  newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
 const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
 let editing = null;
 
 function openForm(kind, id) {
   const [title, fields] = FORMS[kind];
-  const src = kind === "client" ? cur : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
+  const src = kind === "client" ? cur : kind === "newclient" ? { accent: "#2f6b3a" } : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
   editing = { kind, id };
   const field = ([k, l, t, o]) => {
     const v = src[k] ?? "", opts = typeof o === "function" ? o() : o;
     if (t === "textarea") return `<label>${l}<textarea name="${k}">${esc(v)}</textarea></label>`;
     if (t === "select") return `<label>${l}<select name="${k}">${opts.map((x) => { const [a, b] = Array.isArray(x) ? x : [x, x || "—"]; return `<option value="${esc(a)}"${String(v) === String(a) ? " selected" : ""}>${esc(b)}</option>`; }).join("")}</select></label>`;
     if (t === "multi") return `<fieldset style="border:0;padding:0;margin:0"><legend style="font-size:14px;font-weight:600;margin-bottom:4px">${l}</legend><div class="multi">${opts.map((x) => `<label><input type="checkbox" name="${k}" value="${esc(x)}"${(v || []).includes(x) ? " checked" : ""}>${esc(x)}</label>`).join("")}</div></fieldset>`;
+    if (t === "file") return `<label>${l}<input name="${k}" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp"></label>${src.logo_path ? '<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="logo_remove" style="min-height:auto">Remove current logo</label>' : ""}`;
+    if (t === "color") return `<label>${l}<input name="${k}" type="color" value="${/^#[0-9a-f]{6}$/i.test(v) ? esc(v) : "#2f6b3a"}"></label>`;
     if (t === "check") return `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="${k}"${v ? " checked" : ""} style="min-height:auto">${l}</label>`;
     return `<label>${l}<input name="${k}" type="${t}" value="${esc(String(v).slice(0, t === "date" ? 10 : undefined))}"${t === "number" ? ' step="any"' : ""}></label>`;
   };
-  const canDel = id && kind !== "client";
+  const canDel = id && kind !== "client" && kind !== "newclient";
   $("#frm").innerHTML = `<h2>${id ? "Edit" : "Add"} ${title.toLowerCase()}</h2>${fields.map(field).join("")}<div class="acts">${canDel ? '<button type="button" id="fDel" style="margin-right:auto;color:var(--bad)">Delete</button>' : ""}<button type="button" data-close>Cancel</button><button class="pri" type="submit">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
   $("#dlg").showModal();
 }
@@ -295,14 +394,33 @@ function openForm(kind, id) {
 $("#frm").addEventListener("submit", async (e) => {
   e.preventDefault(); if (!editing) return;
   const { kind, id } = editing, [, fields] = FORMS[kind], f = new FormData($("#frm")), o = {};
+  let logoFile = null;
   for (const [k, , t] of fields) {
+    if (t === "file") { const x = f.get(k); if (x && x.size) logoFile = x; continue; }
     if (t === "multi") o[k] = f.getAll(k);
     else if (t === "check") o[k] = f.has(k);
     else if (t === "number") { const x = f.get(k); o[k] = x === "" ? null : Number(x); }
     else { const x = String(f.get(k) ?? "").trim(); o[k] = x === "" && (t === "date" || t === "select") ? null : x; }
   }
+  if (o.meta_ad_account_id === "") o.meta_ad_account_id = null;
   if (o.link && !safeUrl(o.link)) { $("#fErr").textContent = "Links must start with https://"; return; }
   if (o.accent && !/^#[0-9a-f]{6}$/i.test(o.accent)) { $("#fErr").textContent = "Colour must look like #2f6b3a"; return; }
+  if (kind === "newclient") {
+    o.slug = (o.slug || o.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const { data, error } = await sb.from("clients").insert(o).select().single();
+    if (error) { $("#fErr").textContent = "Could not add client: " + error.message; return; }
+    $("#dlg").close(); await start(data.id); return;
+  }
+  if (kind === "client") {
+    if (f.has("logo_remove")) o.logo_path = null;
+    if (logoFile) {
+      if (logoFile.size > 5242880) { $("#fErr").textContent = "Logo must be under 5 MB."; return; }
+      const path = `${cur.id}/logo/${Date.now()}-${safeName(logoFile.name)}`;
+      const up = await sb.storage.from(BUCKET).upload(path, logoFile, { contentType: logoFile.type || undefined });
+      if (up.error) { $("#fErr").textContent = "Logo upload failed: " + up.error.message; return; }
+      o.logo_path = path;
+    }
+  }
   const t = sb.from(TABLE[kind]);
   const { error } = kind === "client" ? await t.update(o).eq("id", cur.id) : id ? await t.update(o).eq("id", id) : await t.insert({ ...o, client_id: cur.id });
   if (error) { $("#fErr").textContent = "Could not save: " + error.message; return; }
@@ -336,7 +454,9 @@ function openMetricList(name) {
 }
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-add],[data-edit],[data-open],[data-resp],[data-mlist]"); if (!t || !cur) return;
+  const t = e.target.closest("[data-add],[data-edit],[data-open],[data-resp],[data-mlist],[data-dedit],[data-drev]"); if (!t || !cur) return;
+  if (t.dataset.dedit) { openDocEdit(t.dataset.dedit); return; }
+  if (t.dataset.drev) { openDocReview(t.dataset.id, t.dataset.drev); return; }
   if (t.dataset.add) openForm(t.dataset.add);
   else if (t.dataset.edit) { if ($("#dlg").open) $("#dlg").close(); openForm(t.dataset.edit, t.dataset.id); }
   else if (t.dataset.resp) openResp(t.dataset.id, t.dataset.resp);
@@ -347,6 +467,7 @@ document.addEventListener("click", (e) => {
   }
 });
 $("#editMeta").addEventListener("click", () => openForm("client"));
+$("#addClient").addEventListener("click", () => openForm("newclient"));
 $("#fStatus").innerHTML += STATUSES.map((s) => `<option>${s}</option>`).join("");
 $("#fStatus").addEventListener("change", renderCamps); $("#fGoal").addEventListener("change", renderCamps);
 $("#mPrev").addEventListener("click", () => { ym = ym[1] ? [ym[0], ym[1] - 1] : [ym[0] - 1, 11]; render(); });
@@ -355,7 +476,7 @@ $("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 
 /* ---------- routing ---------- */
 function route() {
   let h = location.hash.slice(1);
-  if (!["overview", "campaigns", "results", "updates", "internal"].includes(h) || (h === "internal" && !isAgency)) h = "overview";
+  if (!["overview", "campaigns", "results", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency)) h = "overview";
   $$("section.view").forEach((s) => s.classList.toggle("on", s.id === "v-" + h));
   $$("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === h));
 }
