@@ -75,3 +75,4 @@ header select.f option{color:#111}
 .thumb{display:block;height:150px;border-radius:10px;background:var(--soft) center/cover no-repeat;border:1px solid var(--line)}
 .ficon{display:grid;place-items:center;height:150px;border-radius:10px;background:var(--soft);font:600 22px Outfit,sans-serif;color:var(--mute);text-decoration:none}
 input[type=color]{padding:4px;height:44px;width:80px}
+.sw{display:block;width:44px;height:44px;border-radius:10px;border:1px solid var(--line);flex:none}

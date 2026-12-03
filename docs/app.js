@@ -382,7 +382,7 @@ function openForm(kind, id) {
     if (t === "select") return `<label>${l}<select name="${k}">${opts.map((x) => { const [a, b] = Array.isArray(x) ? x : [x, x || "—"]; return `<option value="${esc(a)}"${String(v) === String(a) ? " selected" : ""}>${esc(b)}</option>`; }).join("")}</select></label>`;
     if (t === "multi") return `<fieldset style="border:0;padding:0;margin:0"><legend style="font-size:14px;font-weight:600;margin-bottom:4px">${l}</legend><div class="multi">${opts.map((x) => `<label><input type="checkbox" name="${k}" value="${esc(x)}"${(v || []).includes(x) ? " checked" : ""}>${esc(x)}</label>`).join("")}</div></fieldset>`;
     if (t === "file") return `<label>${l}<input name="${k}" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp"></label>${src.logo_path ? '<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="logo_remove" style="min-height:auto">Remove current logo</label>' : ""}`;
-    if (t === "color") return `<label>${l}<input name="${k}" type="color" value="${/^#[0-9a-f]{6}$/i.test(v) ? esc(v) : "#2f6b3a"}"></label>`;
+    if (t === "color") { const c = /^#[0-9a-f]{6}$/i.test(v) ? v : "#2f6b3a"; return `<label>${l} (hex code, e.g. #2f6b3a)<span style="display:flex;gap:10px;align-items:center"><input name="${k}" type="text" value="${esc(c)}" maxlength="7" autocomplete="off" spellcheck="false" data-swatch style="flex:1"><i class="sw" style="background:${esc(c)}"></i></span></label>`; }
     if (t === "check") return `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="${k}"${v ? " checked" : ""} style="min-height:auto">${l}</label>`;
     return `<label>${l}<input name="${k}" type="${t}" value="${esc(String(v).slice(0, t === "date" ? 10 : undefined))}"${t === "number" ? ' step="any"' : ""}></label>`;
   };
@@ -404,6 +404,7 @@ $("#frm").addEventListener("submit", async (e) => {
   }
   if (o.meta_ad_account_id === "") o.meta_ad_account_id = null;
   if (o.link && !safeUrl(o.link)) { $("#fErr").textContent = "Links must start with https://"; return; }
+  if (o.accent && !o.accent.startsWith("#")) o.accent = "#" + o.accent;
   if (o.accent && !/^#[0-9a-f]{6}$/i.test(o.accent)) { $("#fErr").textContent = "Colour must look like #2f6b3a"; return; }
   if (kind === "newclient") {
     o.slug = (o.slug || o.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -429,6 +430,12 @@ $("#frm").addEventListener("submit", async (e) => {
   load();
 });
 
+$("#frm").addEventListener("input", (e) => {
+  if (!e.target.matches("[data-swatch]")) return;
+  let v = e.target.value.trim(); if (v && !v.startsWith("#")) v = "#" + v;
+  const ok = /^#[0-9a-f]{6}$/i.test(v), sw = e.target.parentElement.querySelector(".sw");
+  if (ok) sw.style.background = v; sw.style.outline = ok ? "" : "2px solid var(--bad)";
+});
 $("#frm").addEventListener("click", async (e) => {
   if (e.target.matches("[data-close]")) $("#dlg").close();
   if (e.target.id === "fDel") {
