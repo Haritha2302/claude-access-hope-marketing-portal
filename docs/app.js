@@ -231,7 +231,15 @@ function render() {
   $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
   $("#editMeta").classList.toggle("hidden", !isAgency); $("#copyLink").classList.toggle("hidden", !(isAgency && cur.share_key)); $("#addClient").classList.toggle("hidden", !isAgency);
   $("#upBtn").classList.toggle("hidden", !(isAgency || role === "client")); $("#tabInt").classList.toggle("hidden", !isAgency);
-  renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
+  renderAbout(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
+}
+
+// Shown once migration 005 has added the column; clients see it only when there is text.
+function renderAbout() {
+  const t = (cur.objective || "").trim();
+  $("#aboutBox").classList.toggle("hidden", !(t || (isAgency && "objective" in cur)));
+  $("#about").textContent = t || "Nothing here yet. Press Edit to describe the bigger picture for this client. Clients see this once you add something.";
+  $("#about").classList.toggle("small", !t);
 }
 
 function renderGoals() {
@@ -470,6 +478,7 @@ const FORMS = {
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
   client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"]]],
+  about: ["What we’re trying to achieve", [["objective", "In a few lines: the aim, who we want to reach, and what success looks like", "textarea"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
 const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
@@ -477,7 +486,7 @@ let editing = null;
 
 function openForm(kind, id) {
   const [title, fields] = FORMS[kind];
-  const src = kind === "client" ? cur : kind === "newclient" ? { accent: "#2f6b3a" } : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
+  const src = kind === "client" || kind === "about" ? cur : kind === "newclient" ? { accent: "#2f6b3a" } : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
   editing = { kind, id };
   const field = ([k, l, t, o]) => {
     const v = src[k] ?? "", opts = typeof o === "function" ? o() : o;
@@ -490,7 +499,7 @@ function openForm(kind, id) {
     return `<label>${l}<input name="${k}" type="${t}" value="${esc(String(v).slice(0, t === "date" ? 10 : undefined))}"${t === "number" ? ' step="any"' : ""}></label>`;
   };
   const canDel = id && kind !== "client" && kind !== "newclient";
-  $("#frm").innerHTML = `<h2>${id ? "Edit" : "Add"} ${title.toLowerCase()}</h2>${fields.map(field).join("")}<div class="acts">${canDel ? '<button type="button" id="fDel" style="margin-right:auto;color:var(--bad)">Delete</button>' : ""}<button type="button" data-close>Cancel</button><button class="pri" type="submit">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#frm").innerHTML = `<h2>${kind === "about" ? title : (id || kind === "client" ? "Edit " : "Add ") + title.toLowerCase()}</h2>${fields.map(field).join("")}${kind === "client" ? '<button type="button" class="ghost" id="fClear" style="color:var(--bad);justify-self:start">Clear all goals and campaigns…</button>' : ""}<div class="acts">${canDel ? '<button type="button" id="fDel" style="margin-right:auto;color:var(--bad)">Delete</button>' : ""}<button type="button" data-close>Cancel</button><button class="pri" type="submit">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
   $("#dlg").showModal();
 }
 
@@ -530,11 +539,11 @@ $("#frm").addEventListener("submit", async (e) => {
       o.logo_path = path;
     }
   }
-  const t = sb.from(TABLE[kind]);
-  const { error } = kind === "client" ? await t.update(o).eq("id", cur.id) : id ? await t.update(o).eq("id", id) : await t.insert({ ...o, client_id: cur.id });
+  const isClient = kind === "client" || kind === "about", t = sb.from(isClient ? "clients" : TABLE[kind]);
+  const { error } = isClient ? await t.update(o).eq("id", cur.id) : id ? await t.update(o).eq("id", id) : await t.insert({ ...o, client_id: cur.id });
   if (error) { $("#fErr").textContent = "Could not save: " + error.message; return; }
   $("#dlg").close();
-  if (kind === "client") { Object.assign(cur, o); }
+  if (isClient) Object.assign(cur, o);
   load();
 });
 
@@ -546,6 +555,7 @@ $("#frm").addEventListener("input", (e) => {
 });
 $("#frm").addEventListener("click", async (e) => {
   if (e.target.matches("[data-close]")) $("#dlg").close();
+  if (e.target.id === "fClear") { openClear(); return; }
   if (e.target.id === "fDel") {
     if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete"; return; }
     const { error } = await sb.from(TABLE[editing.kind]).delete().eq("id", editing.id);
@@ -582,6 +592,25 @@ document.addEventListener("click", (e) => {
     setTimeout(() => { const el = document.getElementById("c-" + t.dataset.open); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.style.outline = "3px solid var(--warn)"; setTimeout(() => (el.style.outline = ""), 1800); } }, 60);
   }
 });
+function openClear() {
+  editing = null; const c = cur;
+  $("#frm").innerHTML = `<h2>Clear all goals and campaigns</h2>
+    <p style="margin:0">This permanently deletes <b>${D.goals.length} goal${D.goals.length === 1 ? "" : "s"}</b> and <b>${D.campaigns.length} campaign${D.campaigns.length === 1 ? "" : "s"}</b> for <b>${esc(c.name)}</b>, including the approvals on those campaigns. It can’t be undone.</p>
+    <p class="small" style="margin:0">Enquiries, tracked numbers, boost results, documents and updates stay, but are no longer linked to a goal or campaign.</p>
+    <label>Type CLEAR to confirm<input id="clr" autocomplete="off"></label>
+    <div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="warn" id="clrGo" disabled>Delete them</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  if (!$("#dlg").open) $("#dlg").showModal();
+  $("#clr").oninput = () => { $("#clrGo").disabled = $("#clr").value.trim().toUpperCase() !== "CLEAR"; };
+  $("#clrGo").onclick = async () => {
+    $("#clrGo").disabled = true;
+    for (const t of ["campaigns", "goals"]) {
+      const { error } = await sb.from(t).delete().eq("client_id", c.id);
+      if (error) { $("#fErr").textContent = "Could not clear the " + t + ": " + error.message; load(); return; }
+    }
+    $("#dlg").close(); await load(); say("Goals and campaigns cleared for " + c.name + ".");
+  };
+}
+$("#editAbout").addEventListener("click", () => openForm("about"));
 $("#editMeta").addEventListener("click", () => openForm("client"));
 $("#copyLink").addEventListener("click", async () => {
   const link = location.origin + location.pathname + "?k=" + cur.share_key;

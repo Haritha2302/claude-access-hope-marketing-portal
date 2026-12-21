@@ -30,6 +30,11 @@ supabase/
 
 ---
 
+## Overview text and starting a fresh plan
+
+- **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
+- **Clear a client's plan:** **Edit client → Clear all goals and campaigns…** Enquiries, numbers, documents and updates are kept.
+
 ## Private links (no sign-in)
 
 Run `supabase/migrations/004-no-sign-in.sql`. It lists one link per client and one **team link**.
