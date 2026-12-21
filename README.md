@@ -26,6 +26,16 @@ supabase/
 | Log enquiries | ✓ | ✓ | ✓ | – |
 | Internal notes tab | ✓ | – | – | – |
 
+"Anyone else" means someone without a login or a client link.
+
+---
+
+## Client links (no sign-in)
+
+Run `supabase/migrations/004-open-links.sql` to give each client a private link (`…/?k=…`) that opens their portal without signing in. It is view only: no approvals, enquiry logging, documents or internal notes. The HOPE team still signs in at the plain address to edit, and can copy a client's link from **Copy client link**.
+
+Anyone who has the link can see that client's portal, so treat it like a shared document link. The end of the migration file has the lines to replace a link or close it.
+
 ---
 
 ## 1. Supabase (about 10 minutes)

@@ -17,6 +17,7 @@ const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "me
 let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
 const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [], snaps: [], posts: [] };
 let urls = {};
+const openKey = new URLSearchParams(location.search).get("k"); // client link: view only, no sign-in
 const now = new Date();
 let ym = [now.getFullYear(), now.getMonth()];
 
@@ -36,7 +37,7 @@ const say = (t) => { const m = $("#msg"); m.textContent = t || ""; m.classList.t
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const goalName = (id) => (D.goals.find((g) => g.id === id) || {}).title || "";
 const campName = (id) => (D.campaigns.find((c) => c.id === id) || {}).name || "";
-const canEditLead = (l) => isAgency || l.created_by === me?.id;
+const canEditLead = (l) => isAgency || (!!me && l.created_by === me.id);
 
 /* ---------- auth ---------- */
 function showAuth(mode) {
@@ -74,6 +75,7 @@ $("#pwBtn").addEventListener("click", () => {
 
 let started = false;
 sb.auth.onAuthStateChange((event, session) => {
+  if (openKey) return;
   if (event === "PASSWORD_RECOVERY") { showAuth("recover"); return; }
   if (!session) { started = false; me = null; showAuth("login"); return; }
   me = session.user;
@@ -81,6 +83,24 @@ sb.auth.onAuthStateChange((event, session) => {
 });
 
 /* ---------- loading ---------- */
+async function loadOpen() {
+  $("#auth").classList.add("hidden"); $("#app").classList.remove("hidden");
+  const { data, error } = await sb.rpc("open_portal", { key: openKey });
+  if (error || !data) {
+    if (cur) { say("Could not refresh. Check your connection and reload the page."); return; }
+    $("#client").textContent = "This link isn’t working";
+    say(!error || error.code === "22P02" ? "It may have been replaced. Please ask the HOPE team for the current link." : "The portal could not load. Please try again in a moment, or tell the HOPE team.");
+    return;
+  }
+  cur = data.client; role = "viewer";
+  for (const k of ["goals", "campaigns", "leads", "metrics", "updates", "approvals", "meta", "snaps", "posts"]) D[k] = data[k] || [];
+  say(""); render(); route();
+}
+if (openKey) {
+  document.body.classList.add("open-link");
+  loadOpen();
+}
+
 async function start(prefer) {
   $("#auth").classList.add("hidden"); $("#app").classList.remove("hidden");
   const [a, c, m] = await Promise.all([
@@ -109,6 +129,7 @@ async function pick(id) {
 }
 
 async function load() {
+  if (openKey) return loadOpen();
   const id = cur.id, q = (t, o) => sb.from(t).select("*").eq("client_id", id).order(o || "id");
   const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at"), q("social_snapshots", "date"), q("social_posts", "posted_at")];
   if (isAgency) parts.push(q("internal_notes", "date"));
@@ -164,7 +185,7 @@ function render() {
   $("#kLeads").textContent = D.leads.filter((l) => inMonth(l.date)).length;
   $("#kAppr").textContent = D.campaigns.filter((c) => c.status === "Awaiting approval").length + D.documents.filter((d) => d.review_status === "Needs review").length;
   $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
-  $("#editMeta").classList.toggle("hidden", !isAgency); $("#addClient").classList.toggle("hidden", !isAgency);
+  $("#editMeta").classList.toggle("hidden", !isAgency); $("#copyLink").classList.toggle("hidden", !(isAgency && cur.share_key)); $("#addClient").classList.toggle("hidden", !isAgency);
   $("#upBtn").classList.toggle("hidden", !(isAgency || role === "client")); $("#tabInt").classList.toggle("hidden", !isAgency);
   renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
 }
@@ -202,7 +223,7 @@ function renderAppr() {
 
 function campCard(c) {
   const r = results(c), link = safeUrl(c.link), aps = latestApprovals(c.id);
-  const mine = aps.find((a) => a.user_id === me.id);
+  const mine = aps.find((a) => a.user_id === me?.id);
   const canApprove = role === "client" && c.status === "Awaiting approval";
   return `<article class="card" id="c-${esc(c.id)}"><div class="row" style="margin:0"><span class="st s-${cls(c.status)}">${esc(c.status)}</span>${isAgency ? `<button class="ghost" data-edit="campaign" data-id="${esc(c.id)}">Edit</button>` : ""}</div>
   <h3>${esc(c.name)}</h3>
@@ -513,6 +534,11 @@ document.addEventListener("click", (e) => {
   }
 });
 $("#editMeta").addEventListener("click", () => openForm("client"));
+$("#copyLink").addEventListener("click", async () => {
+  const link = location.origin + location.pathname + "?k=" + cur.share_key;
+  try { await navigator.clipboard.writeText(link); say("Link for " + cur.name + " copied. Anyone with it can view this portal without signing in."); }
+  catch { say("Link for " + cur.name + ": " + link); }
+});
 $("#addClient").addEventListener("click", () => openForm("newclient"));
 $("#fStatus").innerHTML += STATUSES.map((s) => `<option>${s}</option>`).join("");
 $("#fStatus").addEventListener("change", renderCamps); $("#fGoal").addEventListener("change", renderCamps);
@@ -522,7 +548,7 @@ $("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 
 /* ---------- routing ---------- */
 function route() {
   let h = location.hash.slice(1);
-  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency)) h = "overview";
+  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency) || (h === "documents" && openKey)) h = "overview";
   $$("section.view").forEach((s) => s.classList.toggle("on", s.id === "v-" + h));
   $$("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === h));
 }

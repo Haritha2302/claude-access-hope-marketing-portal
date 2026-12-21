@@ -76,3 +76,6 @@ header select.f option{color:#111}
 .ficon{display:grid;place-items:center;height:150px;border-radius:10px;background:var(--soft);font:600 22px Outfit,sans-serif;color:var(--mute);text-decoration:none}
 input[type=color]{padding:4px;height:44px;width:80px}
 .sw{display:block;width:44px;height:44px;border-radius:10px;border:1px solid var(--line);flex:none}
+
+/* Opened from a client link: view only, no sign-in */
+.open-link .login-only { display: none !important; }
