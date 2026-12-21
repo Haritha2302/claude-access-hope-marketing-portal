@@ -1,7 +1,23 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
-const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+/* ---------- private links ----------
+   ?k=<key> opens the portal without a sign-in. The key goes with every database and file
+   request, and the database decides what it allows: one client, or everything (team link).
+   The team link is remembered on the device and removed from the address bar, so it can't
+   be passed to a client by copying the address. */
+const TEAM = "hope.team";
+const saved = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} return null; };
+const urlKey = new URLSearchParams(location.search).get("k");
+const linkKey = urlKey || saved(TEAM);
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, linkKey ? {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  global: { fetch: (u, o = {}) => {
+    const h = new Headers(o.headers);
+    if (/\/(rest|storage)\/v1\//.test(String(u))) h.set("x-portal-key", linkKey);
+    return fetch(u, { ...o, headers: h });
+  } },
+} : {});
 
 /* ---------- constants ---------- */
 const STATUSES = ["Idea", "Planned", "In production", "Awaiting approval", "Live", "Completed", "Paused"];
@@ -17,7 +33,6 @@ const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "me
 let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
 const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [], snaps: [], posts: [] };
 let urls = {};
-const openKey = new URLSearchParams(location.search).get("k"); // client link: view only, no sign-in
 const now = new Date();
 let ym = [now.getFullYear(), now.getMonth()];
 
@@ -38,6 +53,16 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 const goalName = (id) => (D.goals.find((g) => g.id === id) || {}).title || "";
 const campName = (id) => (D.campaigns.find((c) => c.id === id) || {}).name || "";
 const canEditLead = (l) => isAgency || (!!me && l.created_by === me.id);
+
+// Without a login there is no email to record, so people on a client link type their name.
+const nameField = () => (linkKey && !isAgency ? `<label>Your name<input id="byName" maxlength="80" autocomplete="name" value="${esc(saved("hope.name"))}"></label>` : "");
+function byWhom() {
+  if (me) return me.email;
+  if (isAgency) return "HOPE team (via link)";
+  const n = $("#byName").value.trim();
+  if (!n) { $("#fErr").textContent = "Please add your name."; $("#byName").focus(); return null; }
+  saved("hope.name", n); return n + " (via link)";
+}
 
 /* ---------- auth ---------- */
 function showAuth(mode) {
@@ -62,7 +87,10 @@ $("#newPassForm").addEventListener("submit", async (e) => {
   if (error) { $("#nMsg").textContent = error.message; return; }
   $("#nMsg").textContent = "Password saved."; start();
 });
-$("#outBtn").addEventListener("click", () => sb.auth.signOut());
+$("#outBtn").addEventListener("click", () => {
+  if (!linkKey) { sb.auth.signOut(); return; }
+  saved(TEAM, null); location.href = location.pathname;
+});
 $("#pwBtn").addEventListener("click", () => {
   $("#frm").innerHTML = `<h2>Change password</h2><label>New password (at least 8 characters)<input id="cp" type="password" minlength="8" autocomplete="new-password"></label><div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="pri" id="cpSave">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
   $("#dlg").showModal();
@@ -75,7 +103,7 @@ $("#pwBtn").addEventListener("click", () => {
 
 let started = false;
 sb.auth.onAuthStateChange((event, session) => {
-  if (openKey) return;
+  if (linkKey) return;
   if (event === "PASSWORD_RECOVERY") { showAuth("recover"); return; }
   if (!session) { started = false; me = null; showAuth("login"); return; }
   me = session.user;
@@ -83,36 +111,48 @@ sb.auth.onAuthStateChange((event, session) => {
 });
 
 /* ---------- loading ---------- */
-async function loadOpen() {
+function badLink(gone) {
+  document.body.classList.add("client-link");
+  $("#client").textContent = gone ? "This link isn’t working" : "The portal could not load";
+  say(gone ? "It may have been replaced. Please ask the HOPE team for the current link." : "Please check your connection and reload the page. If it keeps happening, tell the HOPE team.");
+}
+async function startLink() {
   $("#auth").classList.add("hidden"); $("#app").classList.remove("hidden");
-  const { data, error } = await sb.rpc("open_portal", { key: openKey });
-  if (error || !data) {
-    if (cur) { say("Could not refresh. Check your connection and reload the page."); return; }
-    $("#client").textContent = "This link isn’t working";
-    say(!error || error.code === "22P02" ? "It may have been replaced. Please ask the HOPE team for the current link." : "The portal could not load. Please try again in a moment, or tell the HOPE team.");
-    return;
+  const { data: access, error } = await sb.rpc("link_access");
+  if (error && error.code === "PGRST202") return loadOpen();
+  if (error) return badLink(false);
+  if (!access) {
+    if (!urlKey) { saved(TEAM, null); location.reload(); return; }
+    return badLink(true);
   }
+  isAgency = access === "team";
+  if (isAgency && urlKey) { saved(TEAM, linkKey); history.replaceState(null, "", location.pathname + location.hash); }
+  document.body.classList.add(isAgency ? "team-link" : "client-link");
+  await start();
+}
+// Earlier view-only version of the links; used only until migration 004-no-sign-in.sql has run.
+async function loadOpen() {
+  const { data, error } = await sb.rpc("open_portal", { key: linkKey });
+  if (error || !data) { if (cur) say("Could not refresh. Check your connection and reload the page."); else badLink(true); return; }
+  document.body.classList.add("open-link");
   cur = data.client; role = "viewer";
   for (const k of ["goals", "campaigns", "leads", "metrics", "updates", "approvals", "meta", "snaps", "posts"]) D[k] = data[k] || [];
   say(""); render(); route();
 }
-if (openKey) {
-  document.body.classList.add("open-link");
-  loadOpen();
-}
+if (linkKey) setTimeout(startLink, 0);
 
 async function start(prefer) {
   $("#auth").classList.add("hidden"); $("#app").classList.remove("hidden");
   const [a, c, m] = await Promise.all([
-    sb.from("agency_admins").select("user_id").eq("user_id", me.id),
+    me ? sb.from("agency_admins").select("user_id").eq("user_id", me.id) : {},
     sb.from("clients").select("*").order("name"),
-    sb.from("memberships").select("client_id,role").eq("user_id", me.id),
+    me ? sb.from("memberships").select("client_id,role").eq("user_id", me.id) : {},
   ]);
   const err = [a, c, m].find((x) => x.error);
   if (err) { $("#client").textContent = "Could not load your access"; say("Database error: " + err.error.message + " — check that schema.sql ran completely."); return; }
-  isAgency = !!(a.data && a.data.length);
+  if (me) isAgency = !!(a.data && a.data.length);
   clients = c.data || []; memberships = m.data || [];
-  if (!clients.length) { $("#client").textContent = "No client linked to this login"; say(isAgency ? "You’re signed in as HOPE team, but there are no clients in the database yet — run seed.sql." : `Signed in as ${me.email}, but this login isn’t linked to a client or to the HOPE team yet. Please contact the HOPE team.`); return; }
+  if (!clients.length) { $("#client").textContent = "No client linked to this login"; say(isAgency ? "You’re signed in as HOPE team, but there are no clients in the database yet — run seed.sql." : `Signed in as ${me?.email}, but this login isn’t linked to a client or to the HOPE team yet. Please contact the HOPE team.`); return; }
   const sel = $("#clientSel");
   sel.innerHTML = clients.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
   sel.classList.toggle("hidden", clients.length < 2);
@@ -129,14 +169,18 @@ async function pick(id) {
 }
 
 async function load() {
-  if (openKey) return loadOpen();
-  const id = cur.id, q = (t, o) => sb.from(t).select("*").eq("client_id", id).order(o || "id");
-  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at"), q("social_snapshots", "date"), q("social_posts", "posted_at")];
+  if (role === "viewer") return loadOpen();
+  const id = cur.id, q = (t, o, cols) => sb.from(t).select(cols || "*").eq("client_id", id).order(o || "id");
+  const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date", linkKey ? "id,client_id,campaign_id,goal_id,date,source,interest,status,value,created_by,created_at" : "*"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at"), q("social_snapshots", "date"), q("social_posts", "posted_at")];
   if (isAgency) parts.push(q("internal_notes", "date"));
   const r = await Promise.all(parts);
   const bad = r.find((x) => x.error);
   if (bad) say("Could not load everything: " + bad.error.message); else say("");
   [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.documents, D.snaps, D.posts, D.internal] = r.map((x) => x.data || []);
+  if (linkKey && isAgency) {
+    const { data } = await sb.rpc("lead_notes", { cid: id });
+    for (const n of data || []) { const l = D.leads.find((x) => x.id === n.id); if (l) l.note = n.note; }
+  }
   await signUrls();
   render();
 }
@@ -167,7 +211,7 @@ function results(c) {
 }
 function latestApprovals(cid) {
   const by = new Map();
-  for (const a of D.approvals.filter((x) => x.campaign_id === cid)) by.set(a.user_id, a);
+  for (const a of D.approvals.filter((x) => x.campaign_id === cid)) by.set(a.user_id || a.by_email, a);
   return [...by.values()];
 }
 
@@ -223,7 +267,7 @@ function renderAppr() {
 
 function campCard(c) {
   const r = results(c), link = safeUrl(c.link), aps = latestApprovals(c.id);
-  const mine = aps.find((a) => a.user_id === me?.id);
+  const mine = aps.find((a) => (me ? a.user_id === me.id : a.by_email === saved("hope.name") + " (via link)"));
   const canApprove = role === "client" && c.status === "Awaiting approval";
   return `<article class="card" id="c-${esc(c.id)}"><div class="row" style="margin:0"><span class="st s-${cls(c.status)}">${esc(c.status)}</span>${isAgency ? `<button class="ghost" data-edit="campaign" data-id="${esc(c.id)}">Edit</button>` : ""}</div>
   <h3>${esc(c.name)}</h3>
@@ -320,12 +364,13 @@ function openUpload() {
   editing = null;
   $("#frm").innerHTML = `<h2>Upload files</h2><label>Files (up to 50 MB each)<input type="file" id="upFiles" multiple></label>
     <label>Category<select id="upCat">${DOC_CATS.map((c) => `<option>${c}</option>`).join("")}</select></label>
-    <label>Note (optional)<textarea id="upNote"></textarea></label>
+    <label>Note (optional)<textarea id="upNote"></textarea></label>${nameField()}
     ${isAgency ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="upRev" style="min-height:auto">Ask the client to review</label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="upInt" style="min-height:auto">HOPE team only (client can’t see it)</label>` : ""}
     <div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="pri" id="upGo">Upload</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
   $("#dlg").showModal();
   $("#upGo").onclick = async () => {
     const files = [...$("#upFiles").files]; if (!files.length) { $("#fErr").textContent = "Choose at least one file."; return; }
+    const by = byWhom(); if (!by) return;
     const btn = $("#upGo"); btn.disabled = true;
     const internal = !!($("#upInt") && $("#upInt").checked), review = !!($("#upRev") && $("#upRev").checked) && !internal;
     for (const [i, f] of files.entries()) {
@@ -334,7 +379,7 @@ function openUpload() {
       const path = `${cur.id}/docs/${Date.now()}-${safeName(f.name)}`;
       const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || undefined });
       if (up.error) { $("#fErr").textContent = "Upload failed: " + up.error.message; btn.disabled = false; btn.textContent = "Upload"; return; }
-      const ins = await sb.from("documents").insert({ client_id: cur.id, name: f.name, path, mime: f.type || null, size: f.size, category: $("#upCat").value, note: $("#upNote").value.trim() || null, internal, review_status: review ? "Needs review" : null, by_email: me.email });
+      const ins = await sb.from("documents").insert({ client_id: cur.id, name: f.name, path, mime: f.type || null, size: f.size, category: $("#upCat").value, note: $("#upNote").value.trim() || null, internal, review_status: review ? "Needs review" : null, by_email: by });
       if (ins.error) { $("#fErr").textContent = "Saved the file but not its details: " + ins.error.message; btn.disabled = false; btn.textContent = "Upload"; return; }
     }
     $("#dlg").close(); load();
@@ -367,10 +412,13 @@ function openDocEdit(id) {
 }
 function openDocReview(id, decision) {
   const d = D.documents.find((x) => x.id === id) || {}; editing = null;
-  $("#frm").innerHTML = `<h2>${decision === "Approved" ? "Approve" : "Request changes"}: ${esc(d.name)}</h2><label>${decision === "Approved" ? "Any note (optional)" : "What should change?"}<textarea id="drNote"></textarea></label><div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${decision === "Approved" ? "pri" : "warn"}" id="drGo">${decision === "Approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#frm").innerHTML = `<h2>${decision === "Approved" ? "Approve" : "Request changes"}: ${esc(d.name)}</h2><label>${decision === "Approved" ? "Any note (optional)" : "What should change?"}<textarea id="drNote"></textarea></label>${nameField()}<div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${decision === "Approved" ? "pri" : "warn"}" id="drGo">${decision === "Approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
   $("#dlg").showModal();
   $("#drGo").onclick = async () => {
-    const { error } = await sb.rpc("review_document", { doc: id, decision, note: $("#drNote").value.trim() });
+    const by = byWhom(); if (!by) return;
+    const args = { doc: id, decision, note: $("#drNote").value.trim() };
+    if (linkKey) args.reviewer = by.replace(" (via link)", "");
+    const { error } = await sb.rpc("review_document", args);
     if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); load(); }
   };
 }
@@ -504,14 +552,15 @@ $("#frm").addEventListener("click", async (e) => {
     if (error) $("#fErr").textContent = "Could not delete: " + error.message; else { $("#dlg").close(); load(); }
   }
   if (e.target.dataset.rsend) {
-    const { error } = await sb.from("approvals").insert({ client_id: cur.id, campaign_id: e.target.dataset.cid, decision: e.target.dataset.rsend, note: $("#rNote").value.trim() || null, by_email: me.email });
+    const by = byWhom(); if (!by) return;
+    const { error } = await sb.from("approvals").insert({ client_id: cur.id, campaign_id: e.target.dataset.cid, decision: e.target.dataset.rsend, note: $("#rNote").value.trim() || null, by_email: by });
     if (error) $("#fErr").textContent = "Could not send: " + error.message; else { $("#dlg").close(); load(); }
   }
 });
 
 function openResp(cid, s) {
   const c = D.campaigns.find((x) => x.id === cid) || {}; editing = null;
-  $("#frm").innerHTML = `<h2>${s === "approved" ? "Approve" : "Request changes"}: ${esc(c.name)}</h2><label>${s === "approved" ? "Any note (optional)" : "What should change?"}<textarea id="rNote"></textarea></label><div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${s === "approved" ? "pri" : "warn"}" data-rsend="${s}" data-cid="${esc(cid)}">${s === "approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#frm").innerHTML = `<h2>${s === "approved" ? "Approve" : "Request changes"}: ${esc(c.name)}</h2><label>${s === "approved" ? "Any note (optional)" : "What should change?"}<textarea id="rNote"></textarea></label>${nameField()}<div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${s === "approved" ? "pri" : "warn"}" data-rsend="${s}" data-cid="${esc(cid)}">${s === "approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
   $("#dlg").showModal();
 }
 function openMetricList(name) {
@@ -536,7 +585,7 @@ document.addEventListener("click", (e) => {
 $("#editMeta").addEventListener("click", () => openForm("client"));
 $("#copyLink").addEventListener("click", async () => {
   const link = location.origin + location.pathname + "?k=" + cur.share_key;
-  try { await navigator.clipboard.writeText(link); say("Link for " + cur.name + " copied. Anyone with it can view this portal without signing in."); }
+  try { await navigator.clipboard.writeText(link); say("Link for " + cur.name + " copied. Anyone with it can use this client’s portal without signing in."); }
   catch { say("Link for " + cur.name + ": " + link); }
 });
 $("#addClient").addEventListener("click", () => openForm("newclient"));
@@ -548,7 +597,7 @@ $("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 
 /* ---------- routing ---------- */
 function route() {
   let h = location.hash.slice(1);
-  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency) || (h === "documents" && openKey)) h = "overview";
+  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency) || (h === "documents" && role === "viewer")) h = "overview";
   $$("section.view").forEach((s) => s.classList.toggle("on", s.id === "v-" + h));
   $$("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === h));
 }

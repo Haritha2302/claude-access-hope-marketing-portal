@@ -77,5 +77,6 @@ header select.f option{color:#111}
 input[type=color]{padding:4px;height:44px;width:80px}
 .sw{display:block;width:44px;height:44px;border-radius:10px;border:1px solid var(--line);flex:none}
 
-/* Opened from a client link: view only, no sign-in */
+/* Opened from a private link: no account buttons */
+.client-link .acct, .client-link .out, .team-link .acct, .team-link .syncNow { display: none !important; }
 .open-link .login-only { display: none !important; }
