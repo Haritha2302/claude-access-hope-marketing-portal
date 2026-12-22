@@ -40,8 +40,8 @@
   </div>
   <div style="display:flex;gap:16px;align-items:center;margin-top:14px"><img id="logo" class="hidden" alt="" style="width:64px;height:64px;object-fit:contain;background:#fff;border-radius:14px;padding:6px;flex:none"><h1 id="client">Loading…</h1></div>
   <p class="tagline" id="tagline"></p>
-  <div class="kpis">
-    <div class="kpi"><b id="kGoals">–</b><span>goals on track</span></div>
+  <div class="kpis" id="kpis">
+    <div class="kpi" id="kpiGoals"><b id="kGoals">–</b><span>goals on track</span></div>
     <div class="kpi"><b id="kLive">–</b><span>campaigns live this month</span></div>
     <div class="kpi"><b id="kLeads">–</b><span>enquiries this month</span></div>
     <div class="kpi"><b id="kAppr">–</b><span>waiting for approval</span></div>
@@ -56,8 +56,14 @@
   <section class="view" id="v-overview">
     <div id="apprBox" class="hidden" style="margin-bottom:18px"></div>
     <div class="panel hidden" id="aboutBox" style="margin-bottom:18px"><div class="row"><h2>What we’re trying to achieve</h2><button class="adm hidden" id="editAbout">Edit</button></div><p id="about" style="margin:0;white-space:pre-wrap"></p></div>
-    <div class="grid2">
-      <div class="panel"><div class="row"><h2>Goals</h2><button class="pri adm hidden" data-add="goal">Add goal</button></div><div id="goals"></div></div>
+    <div class="panel" id="stageBox" style="margin-bottom:18px">
+      <div class="row"><h2>Campaign stages</h2><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="f" id="sPer" aria-label="Period"><option value="month" id="sMonthOpt">Selected month</option><option value="week">This week</option><option value="next30">Next 30 days</option><option value="custom">Choose dates</option></select>
+        <span id="sCustom" style="display:none;gap:6px;align-items:center"><input type="date" class="f" id="sFrom" aria-label="From"> to <input type="date" class="f" id="sTo" aria-label="To"></span></div></div>
+      <div class="stages" id="stages"></div><div id="stageNote" class="small" style="margin-top:8px"></div>
+    </div>
+    <div class="grid2" id="ovGrid">
+      <div class="panel" id="goalsPanel"><div class="row"><h2>Goals</h2><button class="pri adm hidden" data-add="goal">Add goal</button></div><div id="goals"></div></div>
       <div class="panel"><div class="row"><h2>Latest update</h2><a href="#updates" class="small">All updates</a></div><div id="latestUpd"></div></div>
     </div>
     <div class="panel" style="margin-top:18px"><div class="row"><h2 id="tlTitle">Campaign calendar</h2><button class="pri adm hidden" data-add="campaign">Add campaign</button></div><div class="tl"><div class="tl-in" id="timeline"></div></div><div id="unsched" class="small" style="margin-top:10px"></div></div>

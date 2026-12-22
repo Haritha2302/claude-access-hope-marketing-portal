@@ -53,6 +53,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 const goalName = (id) => (D.goals.find((g) => g.id === id) || {}).title || "";
 const campName = (id) => (D.campaigns.find((c) => c.id === id) || {}).name || "";
 // Content categories: each client keeps its own list (migration 006). Tags no longer on the list still show.
+const showGoals = () => cur.show_goals !== false;
 const catList = () => cur.content_categories || [];
 const catsInUse = () => [...new Set([...catList(), ...D.campaigns.flatMap((c) => c.categories || [])])];
 const canEditLead = (l) => isAgency || (!!me && l.created_by === me.id);
@@ -234,7 +235,11 @@ function render() {
   $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
   $("#editMeta").classList.toggle("hidden", !isAgency); $("#copyLink").classList.toggle("hidden", !(isAgency && cur.share_key)); $("#addClient").classList.toggle("hidden", !isAgency);
   $("#upBtn").classList.toggle("hidden", !(isAgency || role === "client")); $("#tabInt").classList.toggle("hidden", !isAgency);
-  renderAbout(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
+  const sg = showGoals();
+  $("#goalsPanel").classList.toggle("hidden", !sg); $("#ovGrid").classList.toggle("solo", !sg);
+  $("#kpiGoals").classList.toggle("hidden", !sg); $("#kpis").classList.toggle("three", !sg);
+  $("#fGoal").classList.toggle("hidden", !sg); if (!sg) $("#fGoal").value = "";
+  renderAbout(); renderStages(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
 }
 
 // Shown once migration 005 has added the column; clients see it only when there is text.
@@ -244,6 +249,44 @@ function renderAbout() {
   $("#about").textContent = t || "Nothing here yet. Press Edit to describe the bigger picture for this client. Clients see this once you add something.";
   $("#about").classList.toggle("small", !t);
 }
+
+// How many campaigns are at each stage in a period. A campaign counts if its dates overlap the period.
+function stagePeriod() {
+  const v = $("#sPer").value, d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  if (v === "week") { const mon = add(d0, -((d0.getDay() + 6) % 7)); return [mon, add(mon, 6)]; }
+  if (v === "next30") return [d0, add(d0, 29)];
+  if (v === "custom") {
+    const f = $("#sFrom").value, t = $("#sTo").value;
+    const a = f ? new Date(f + "T00:00") : mStart(), b = t ? new Date(t + "T00:00") : mEnd();
+    return a <= b ? [a, b] : [b, a];
+  }
+  return [mStart(), mEnd()];
+}
+function renderStages() {
+  $("#sMonthOpt").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const [a, b] = stagePeriod(), iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const A = iso(a), Z = iso(b);
+  const inP = D.campaigns.filter((c) => c.start_date && c.start_date <= Z && (c.end_date || c.start_date) >= A);
+  const undated = D.campaigns.filter((c) => !c.start_date && c.status !== "Completed").length;
+  $("#stages").innerHTML = STATUSES.map((s) => {
+    const n = inP.filter((c) => c.status === s).length;
+    return `<button type="button" class="stage${n ? "" : " zero"}" data-stage="${esc(s)}" aria-label="${n} ${esc(s)}, show these campaigns"><b>${n}</b><span class="st s-${cls(s)}">${esc(s)}</span></button>`;
+  }).join("");
+  const span = a.toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + " – " + b.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  $("#stageNote").textContent = `${inP.length} campaign${inP.length === 1 ? "" : "s"} running at some point ${span}.` + (undated ? ` ${undated} more ${undated === 1 ? "has" : "have"} no dates yet and ${undated === 1 ? "isn’t" : "aren’t"} counted.` : "");
+}
+$("#sPer").addEventListener("change", () => {
+  const custom = $("#sPer").value === "custom";
+  $("#sCustom").style.display = custom ? "flex" : "none";
+  if (custom && !$("#sFrom").value) { const [a, b] = [mStart(), mEnd()], iso = (d) => d.toLocaleDateString("en-CA"); $("#sFrom").value = iso(a); $("#sTo").value = iso(b); }
+  if (cur) renderStages();
+});
+["#sFrom", "#sTo"].forEach((id) => $(id).addEventListener("change", () => cur && renderStages()));
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-stage]"); if (!t) return;
+  location.hash = "campaigns"; $("#fStatus").value = t.dataset.stage; $("#fGoal").value = ""; $("#fCtg").value = ""; renderCamps();
+});
 
 function renderGoals() {
   $("#goals").innerHTML = D.goals.length ? D.goals.map((g) => {
@@ -285,7 +328,7 @@ function campCard(c) {
   <div class="meta"><span>${esc(c.kind || "")}</span><span>${c.start_date ? fd(c.start_date) + (c.end_date && c.end_date !== c.start_date ? " – " + fd(c.end_date) : "") : "Dates to be set"}</span>${c.budget ? `<span>Budget ₹${fmt(c.budget)}${c.spent || r.spend ? " · spent ₹" + fmt(num(c.spent) + r.spend) : ""}</span>` : ""}</div>
   ${(c.categories || []).length ? `<div class="chips">${c.categories.map((x) => `<span class="chip ctg">${esc(x)}</span>`).join("")}</div>` : ""}
   ${(c.channels || []).length ? `<div class="chips">${c.channels.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>` : ""}
-  ${c.goal_id ? `<div class="small">Goal: ${esc(goalName(c.goal_id))}</div>` : ""}
+  ${c.goal_id && showGoals() ? `<div class="small">Goal: ${esc(goalName(c.goal_id))}</div>` : ""}
   ${c.brief ? `<p style="margin:0;white-space:pre-wrap">${esc(c.brief)}</p>` : ""}
   ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative or post</a>` : ""}
   ${r.reach || r.engagement || r.messages || r.leads ? `<div class="res"><div><b>${fmt(r.reach)}</b>reach</div><div><b>${fmt(r.engagement)}</b>engagement</div><div><b>${fmt(r.messages)}</b>messages</div><div><b>${fmt(r.leads)}</b>leads</div></div>${r.meta ? `<div class="small">Includes ${r.meta} Meta boost${r.meta === 1 ? "" : "s"}, synced ${esc(new Date(r.synced).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</div>` : ""}` : ""}
@@ -296,7 +339,7 @@ function campCard(c) {
 function renderCamps() {
   const fs = $("#fStatus").value, gsel = $("#fGoal"), keep = gsel.value;
   gsel.innerHTML = '<option value="">All goals</option>' + D.goals.map((g) => `<option value="${esc(g.id)}">${esc(g.title)}</option>`).join("");
-  gsel.value = keep; const fg = gsel.value;
+  gsel.value = showGoals() ? keep : ""; const fg = gsel.value;
   const csel = $("#fCtg"), ckeep = csel.value, cats = catsInUse();
   csel.innerHTML = '<option value="">All categories</option>' + cats.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
   csel.value = cats.includes(ckeep) ? ckeep : ""; csel.classList.toggle("hidden", !cats.length); const fc = csel.value;
@@ -484,11 +527,11 @@ const FORMS = {
   snapshot: ["Numbers", [["platform", "Platform", "select", [["instagram", "Instagram"], ["facebook", "Facebook"]]], ["date", "Date", "date"], ["followers", "Followers", "number"], ["reach", "Reach that day (optional)", "number"]]],
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
-  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"]]],
+  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"], ["show_goals", "Show the Goals section (turn off to plan campaigns without goals)", "check"]]],
   about: ["What we’re trying to achieve", [["objective", "In a few lines: the aim, who we want to reach, and what success looks like", "textarea"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
-const SHOW = { categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
+const SHOW = { goal_id: () => showGoals(), show_goals: () => "show_goals" in cur, categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
 const fieldsFor = (kind) => FORMS[kind][1].filter(([k]) => !SHOW[k] || SHOW[k]());
 const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
 let editing = null;

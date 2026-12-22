@@ -35,6 +35,12 @@ supabase/
 - **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
 - **Clear a client's plan:** **Edit client → Clear all goals and campaigns…** Enquiries, numbers, documents and updates are kept.
 
+## Goals are optional
+
+Run `supabase/migrations/007-optional-goals.sql`. Then **Edit client → Show the Goals section** turns goals off for that client: the Goals panel, the "goals on track" figure and goal fields are hidden. Goals already entered are kept.
+
+The **Campaign stages** panel on the Overview counts campaigns at each stage for a chosen period. Click a stage to see those campaigns.
+
 ## Content categories
 
 Run `supabase/migrations/006-content-categories.sql`. Tag each campaign under **Edit → Content categories** (a campaign can have several), then filter on the Campaigns tab. Each client has its own list under **Edit client → Content categories**, one per line. Ayurvedamritham starts with the hospital's seven.

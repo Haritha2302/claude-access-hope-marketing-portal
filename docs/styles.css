@@ -79,6 +79,14 @@ input[type=color]{padding:4px;height:44px;width:80px}
 
 .chip.ctg { background: color-mix(in srgb, var(--acc) 14%, #fff); border-color: color-mix(in srgb, var(--acc) 35%, #fff); }
 
+/* Campaign stages snapshot; layout without goals */
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stage{display:flex;flex-direction:column;align-items:flex-start;gap:6px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel);color:inherit;font:inherit;text-align:left;cursor:pointer;min-height:auto}
+.stage b{font:600 28px/1 Outfit,sans-serif}.stage.zero{opacity:.55}
+.grid2.solo{grid-template-columns:minmax(0,1fr)}
+.kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:600px){.kpis.three{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.three .kpi:last-child{grid-column:span 2}}
+
 /* Opened from a private link: no account buttons */
 .client-link .acct, .client-link .out, .team-link .acct, .team-link .syncNow { display: none !important; }
 .open-link .login-only { display: none !important; }
