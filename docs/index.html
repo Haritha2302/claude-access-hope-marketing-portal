@@ -7,7 +7,7 @@
 <title>HOPE Marketing · Client Portal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=2026-12-22c">
+<link rel="stylesheet" href="styles.css?v=2026-12-22d">
 </head>
 <body>
 
@@ -74,7 +74,10 @@
       <div class="panel" id="goalsPanel"><div class="row"><h2>Goals</h2><button class="pri adm hidden" data-add="goal">Add goal</button></div><div id="goals"></div></div>
       <div class="panel"><div class="row"><h2>Latest update</h2><a href="#updates" class="small">All updates</a></div><div id="latestUpd"></div></div>
     </div>
-    <div class="panel" style="margin-top:18px"><div class="row"><h2 id="tlTitle">Campaign calendar</h2><button class="pri adm hidden" data-add="campaign">Add campaign</button></div><div class="tl"><div class="tl-in" id="timeline"></div></div><div id="unsched" class="small" style="margin-top:10px"></div></div>
+    <div class="panel" style="margin-top:18px"><div class="row"><h2 id="tlTitle">Campaign calendar</h2><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select class="f" id="tlPer" aria-label="Calendar period"><option value="month" id="tlMonthOpt">Selected month</option><option value="30">Next 30 days</option><option value="60">Next 60 days</option><option value="90">Next 90 days</option><option value="custom">Choose dates</option></select>
+      <span id="tlCustom" style="display:none;gap:6px;align-items:center"><input type="date" class="f" id="tlFrom" aria-label="From"> to <input type="date" class="f" id="tlTo" aria-label="To"></span>
+      <button class="pri adm hidden" data-add="campaign">Add campaign</button></div></div><div class="tl"><div class="tl-in" id="timeline"></div></div><div id="unsched" class="small" style="margin-top:10px"></div></div>
   </section>
 
   <section class="view" id="v-campaigns">
@@ -136,10 +139,10 @@
     <div class="row"><h2>Internal notes &amp; to-dos</h2><button class="pri" data-add="internal">Add note</button></div>
     <div class="panel" id="internal"></div>
   </section>
-  <p class="small" style="text-align:center;opacity:.6;margin:28px 0 0">Portal version 2026-12-22c</p>
+  <p class="small" style="text-align:center;opacity:.6;margin:28px 0 0">Portal version 2026-12-22d</p>
 </div></main>
 </div>
 <dialog id="dlg"><form id="frm" method="dialog"></form></dialog>
-<script type="module" src="app.js?v=2026-12-22c"></script>
+<script type="module" src="app.js?v=2026-12-22d"></script>
 </body>
 </html>

@@ -434,47 +434,72 @@ function renderGoals() {
   }).join("") : `<div class="empty">No goals yet.</div>`;
 }
 
-// Calendar: one row per campaign. Bar = campaign dates; dots = post dates (colour = stage); thin band = boost running.
+// Calendar: one row per campaign over the chosen period. Bar = campaign dates; dots = post dates (colour = stage);
+// thin blue band = boost running.
+function tlPeriod() {
+  const v = $("#tlPer").value, d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  if (/^\d+$/.test(v)) return [d0, add(d0, +v - 1)];
+  if (v === "custom") {
+    const f = $("#tlFrom").value, t = $("#tlTo").value;
+    let a = f ? new Date(f + "T00:00") : mStart(), b = t ? new Date(t + "T00:00") : mEnd();
+    if (a > b) [a, b] = [b, a];
+    return [a, Math.round((b - a) / 864e5) > 366 ? add(a, 366) : b];
+  }
+  return [mStart(), mEnd()];
+}
 function renderTimeline() {
-  const days = mEnd().getDate(), Y = ym[0], M = ym[1];
-  $("#tlTitle").textContent = "Campaign calendar · " + mStart().toLocaleDateString("en-IN", { month: "long" });
-  const dayOf = (d) => { if (!d) return null; const x = new Date(String(d).slice(0, 10) + "T00:00"); return x.getFullYear() === Y && x.getMonth() === M ? x.getDate() : null; };
-  const clip = (a, b) => { // [a,b] date strings → [startDay,endDay] inside this month, or null
+  $("#tlMonthOpt").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const [A, Z] = tlPeriod(), N = Math.round((Z - A) / 864e5) + 1, short = (d) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  $("#tlTitle").textContent = "Campaign calendar · " + ($("#tlPer").value === "month" ? mStart().toLocaleDateString("en-IN", { month: "long" }) : short(A) + " – " + short(Z));
+  const idx = (d) => { if (!d) return null; const x = new Date(String(d).slice(0, 10) + "T00:00"); const n = Math.round((x - A) / 864e5) + 1; return n >= 1 && n <= N ? n : null; };
+  const dt = (n) => { const x = new Date(A); x.setDate(x.getDate() + n - 1); return x; };
+  const clip = (a, b) => { // date strings → [first,last] day index inside the period, or null
     if (!a) return null; const s = new Date(a + "T00:00"), e = new Date((b || a) + "T00:00");
-    if (s > mEnd() || e < mStart()) return null;
-    return [s < mStart() ? 1 : s.getDate(), e > mEnd() ? days : e.getDate()];
+    if (s > Z || e < A) return null;
+    return [s < A ? 1 : Math.round((s - A) / 864e5) + 1, e > Z ? N : Math.round((e - A) / 864e5) + 1];
   };
   const posts = has.plan ? D.plan : [];
   const boostOf = (p) => (isBoost(p) ? clip(p.boost_start || p.post_date, p.boost_end || p.boost_start || p.post_date) : null);
-  const mine = (cid) => posts.filter((p) => (p.campaign_id || null) === cid && (dayOf(p.post_date) || boostOf(p)));
-  const cs = D.campaigns.filter((c) => overlaps(c) || mine(c.id).length).sort((a, b) => (a.start_date || "9999").localeCompare(b.start_date || "9999"));
-  const ticks = Array.from({ length: days }, (_, i) => `<span>${(i + 1) % 5 === 1 || i === days - 1 ? i + 1 : ""}</span>`).join("");
-  const t = now.getFullYear() === Y && now.getMonth() === M ? ((now.getDate() - 0.5) / days) * 100 : -1;
-  const pct = (d) => ((d - 0.5) / days) * 100;
+  const mine = (cid) => posts.filter((p) => (p.campaign_id || null) === cid && (idx(p.post_date) || boostOf(p)));
+  const cs = D.campaigns.filter((c) => clip(c.start_date, c.end_date) || mine(c.id).length).sort((a, b) => (a.start_date || "9999").localeCompare(b.start_date || "9999"));
+  const step = N <= 35 ? 5 : N <= 70 ? 7 : 14;
+  const ticks = Array.from({ length: N }, (_, i) => { const d = dt(i + 1), lab = i === 0 || d.getDate() === 1 ? short(d) : (i % step === 0 || i === N - 1) ? d.getDate() : "";
+    return `<span${d.getDate() === 1 && i ? ' class="m1"' : ""}>${lab}</span>`; }).join("");
+  const ti = idx(new Date().toLocaleDateString("en-CA")), t = ti ? ((ti - 0.5) / N) * 100 : -1;
+  const pct = (n) => ((n - 0.5) / N) * 100, span = ([a, b]) => `left:${((a - 1) / N) * 100}%;width:${((b - a + 1) / N) * 100}%`;
   const marks = (ps, cid) => {
-    const bands = ps.map((p) => [p, boostOf(p)]).filter(([, r]) => r).map(([p, [a, b]]) =>
-      `<i class="bb" style="left:${((a - 1) / days) * 100}%;width:${((b - a + 1) / days) * 100}%" title="Boost: ${esc(p.title)}, ${a}–${b} ${esc(mStart().toLocaleDateString("en-IN", { month: "short" }))}${num(p.boost_planned) ? " · " + esc(rs(p.boost_planned)) + " planned" : ""}"></i>`).join("");
-    const byDay = {}; for (const p of ps) { const d = dayOf(p.post_date); if (d) (byDay[d] = byDay[d] || []).push(p); }
+    const bands = ps.map((p) => [p, boostOf(p)]).filter(([, r]) => r).map(([p, r]) =>
+      `<i class="bb" style="${span(r)}" title="Boost: ${esc(p.title)}, ${esc(short(dt(r[0])))} – ${esc(short(dt(r[1])))}${num(p.boost_planned) ? " · " + esc(rs(p.boost_planned)) + " planned" : ""}"></i>`).join("");
+    const byDay = {}; for (const p of ps) { const d = idx(p.post_date); if (d) (byDay[d] = byDay[d] || []).push(p); }
     const dots = Object.entries(byDay).map(([d, list]) => {
       const st = list.every((p) => p.stage === list[0].stage) ? list[0].stage : "Draft";
-      return `<button type="button" class="pm s-${cls(st)}" style="left:${pct(+d)}%" data-pcamp="${esc(cid || "")}" title="${esc(list.map((p) => `${d} ${mStart().toLocaleDateString("en-IN", { month: "short" })}: ${p.title} (${p.stage})`).join("\n"))}" aria-label="${list.length} post${list.length === 1 ? "" : "s"} on ${d}">${list.length > 1 ? list.length : ""}</button>`;
+      return `<button type="button" class="pm s-${cls(st)}" style="left:${pct(+d)}%" data-pcamp="${esc(cid || "")}" title="${esc(list.map((p) => `${short(dt(+d))}: ${p.title} (${p.stage})`).join("\n"))}" aria-label="${list.length} post${list.length === 1 ? "" : "s"} on ${esc(short(dt(+d)))}">${list.length > 1 ? list.length : ""}</button>`;
     }).join("");
     return bands + dots;
   };
   const today = t >= 0 ? `<i class="today" style="left:${t}%"></i>` : "";
   const rows = cs.map((c) => {
-    const ps = mine(c.id), r = overlaps(c) ? clip(c.start_date, c.end_date) : null;
-    const bar = r ? `<div class="bar b-${cls(c.status)}" style="left:${((r[0] - 1) / days) * 100}%;width:${Math.max(((r[1] - r[0] + 1) / days) * 100, 2.5)}%" data-open="${esc(c.id)}">${esc(c.status)}</div>` : "";
+    const ps = mine(c.id), r = clip(c.start_date, c.end_date);
+    const bar = r ? `<div class="bar b-${cls(c.status)}" style="left:${((r[0] - 1) / N) * 100}%;width:${Math.max(((r[1] - r[0] + 1) / N) * 100, 2.5)}%" data-open="${esc(c.id)}">${esc(c.status)}</div>` : "";
     return `<div class="tl-row"><div class="lab" data-open="${esc(c.id)}" title="${esc(c.name)}">${esc(c.name)}</div><div class="track${ps.length ? " wp" : ""}">${today}${bar}${marks(ps, c.id)}</div></div>`;
   });
-  const loose = posts.filter((p) => !p.campaign_id && (dayOf(p.post_date) || boostOf(p)));
+  const loose = posts.filter((p) => !p.campaign_id && (idx(p.post_date) || boostOf(p)));
   if (loose.length) rows.push(`<div class="tl-row"><div class="lab" style="cursor:default;color:var(--mute)">Posts not in a campaign</div><div class="track wp np">${today}${marks(loose, null)}</div></div>`);
-  const anyPosts = posts.some((p) => dayOf(p.post_date) || boostOf(p));
-  $("#timeline").innerHTML = `<div class="tl-days"><div></div><div class="track" style="height:auto">${ticks}</div></div>` + (rows.join("") || `<div class="empty" style="margin-top:8px">Nothing scheduled this month yet.</div>`)
+  const anyPosts = posts.some((p) => idx(p.post_date) || boostOf(p));
+  $("#timeline").style.minWidth = Math.max(640, 200 + N * 12) + "px";
+  $("#timeline").innerHTML = `<div class="tl-days"><div></div><div class="track" style="height:auto">${ticks}</div></div>` + (rows.join("") || `<div class="empty" style="margin-top:8px">Nothing scheduled in this period.</div>`)
     + (anyPosts ? `<div class="tl-key small"><span><i class="pm s-Scheduled" style="position:static;transform:none"></i> Post going out (colour shows its stage)</span><span><i class="bb" style="position:static;display:inline-block;width:28px"></i> Boost running</span><span>Hover or tap for details</span></div>` : "");
   const un = D.campaigns.filter((c) => !c.start_date && c.status !== "Completed");
   $("#unsched").innerHTML = un.length ? "Not yet dated: " + un.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`).join(", ") : "";
 }
+$("#tlPer").addEventListener("change", () => {
+  const custom = $("#tlPer").value === "custom";
+  $("#tlCustom").style.display = custom ? "flex" : "none";
+  if (custom && !$("#tlFrom").value) { $("#tlFrom").value = mStart().toLocaleDateString("en-CA"); $("#tlTo").value = mEnd().toLocaleDateString("en-CA"); }
+  if (cur) renderTimeline();
+});
+["#tlFrom", "#tlTo"].forEach((id) => $(id).addEventListener("change", () => cur && renderTimeline()));
 
 function renderAppr() {
   const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), ds = D.documents.filter((d) => d.review_status === "Needs review"), pp = D.plan.filter((p) => p.stage === "Awaiting approval"), box = $("#apprBox"), n = ps.length + ds.length + pp.length;
