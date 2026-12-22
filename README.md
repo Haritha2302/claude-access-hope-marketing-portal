@@ -35,6 +35,10 @@ supabase/
 - **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
 - **Clear a client's plan:** **Edit client → Clear all goals and campaigns…** Enquiries, numbers, documents and updates are kept.
 
+## Content categories
+
+Run `supabase/migrations/006-content-categories.sql`. Tag each campaign under **Edit → Content categories** (a campaign can have several), then filter on the Campaigns tab. Each client has its own list under **Edit client → Content categories**, one per line. Ayurvedamritham starts with the hospital's seven.
+
 ## Private links (no sign-in)
 
 Run `supabase/migrations/004-no-sign-in.sql`. It lists one link per client and one **team link**.

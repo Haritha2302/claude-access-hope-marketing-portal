@@ -52,6 +52,9 @@ const say = (t) => { const m = $("#msg"); m.textContent = t || ""; m.classList.t
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const goalName = (id) => (D.goals.find((g) => g.id === id) || {}).title || "";
 const campName = (id) => (D.campaigns.find((c) => c.id === id) || {}).name || "";
+// Content categories: each client keeps its own list (migration 006). Tags no longer on the list still show.
+const catList = () => cur.content_categories || [];
+const catsInUse = () => [...new Set([...catList(), ...D.campaigns.flatMap((c) => c.categories || [])])];
 const canEditLead = (l) => isAgency || (!!me && l.created_by === me.id);
 
 // Without a login there is no email to record, so people on a client link type their name.
@@ -280,6 +283,7 @@ function campCard(c) {
   return `<article class="card" id="c-${esc(c.id)}"><div class="row" style="margin:0"><span class="st s-${cls(c.status)}">${esc(c.status)}</span>${isAgency ? `<button class="ghost" data-edit="campaign" data-id="${esc(c.id)}">Edit</button>` : ""}</div>
   <h3>${esc(c.name)}</h3>
   <div class="meta"><span>${esc(c.kind || "")}</span><span>${c.start_date ? fd(c.start_date) + (c.end_date && c.end_date !== c.start_date ? " – " + fd(c.end_date) : "") : "Dates to be set"}</span>${c.budget ? `<span>Budget ₹${fmt(c.budget)}${c.spent || r.spend ? " · spent ₹" + fmt(num(c.spent) + r.spend) : ""}</span>` : ""}</div>
+  ${(c.categories || []).length ? `<div class="chips">${c.categories.map((x) => `<span class="chip ctg">${esc(x)}</span>`).join("")}</div>` : ""}
   ${(c.channels || []).length ? `<div class="chips">${c.channels.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>` : ""}
   ${c.goal_id ? `<div class="small">Goal: ${esc(goalName(c.goal_id))}</div>` : ""}
   ${c.brief ? `<p style="margin:0;white-space:pre-wrap">${esc(c.brief)}</p>` : ""}
@@ -293,8 +297,11 @@ function renderCamps() {
   const fs = $("#fStatus").value, gsel = $("#fGoal"), keep = gsel.value;
   gsel.innerHTML = '<option value="">All goals</option>' + D.goals.map((g) => `<option value="${esc(g.id)}">${esc(g.title)}</option>`).join("");
   gsel.value = keep; const fg = gsel.value;
+  const csel = $("#fCtg"), ckeep = csel.value, cats = catsInUse();
+  csel.innerHTML = '<option value="">All categories</option>' + cats.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  csel.value = cats.includes(ckeep) ? ckeep : ""; csel.classList.toggle("hidden", !cats.length); const fc = csel.value;
   const order = (s) => ["Awaiting approval", "Live", "In production", "Planned", "Idea", "Paused", "Completed"].indexOf(s);
-  const cs = D.campaigns.filter((c) => (!fs || c.status === fs) && (!fg || c.goal_id === fg)).sort((a, b) => order(a.status) - order(b.status) || (a.start_date || "z").localeCompare(b.start_date || "z"));
+  const cs = D.campaigns.filter((c) => (!fs || c.status === fs) && (!fg || c.goal_id === fg) && (!fc || (c.categories || []).includes(fc))).sort((a, b) => order(a.status) - order(b.status) || (a.start_date || "z").localeCompare(b.start_date || "z"));
   $("#camps").innerHTML = cs.length ? cs.map(campCard).join("") : `<div class="empty">No campaigns match.</div>`;
 }
 
@@ -471,25 +478,28 @@ const goalOpts = () => [["", "— none —"], ...D.goals.map((g) => [g.id, g.tit
 const campOpts = () => [["", "— none —"], ...D.campaigns.map((c) => [c.id, c.name])];
 const FORMS = {
   goal: ["Goal", [["title", "Goal", "text"], ["description", "What success looks like", "textarea"], ["unit", "Unit (e.g. enquiries, ₹ avg bill)", "text"], ["baseline", "Starting point", "number"], ["target", "Target", "number"], ["track", "How progress is counted", "select", TRACK], ["current_value", "Current (if updated by hand)", "number"], ["due", "By date", "date"], ["status", "Status note", "select", ["", "On track", "At risk", "Achieved", "Not started"]], ["sort", "Sort order", "number"]]],
-  campaign: ["Campaign", [["name", "Name", "text"], ["status", "Status", "select", STATUSES], ["goal_id", "Goal it serves", "select", goalOpts], ["kind", "Type", "select", KINDS], ["channels", "Channels", "multi", CHANNELS], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["budget", "Budget ₹", "number"], ["spent", "Spent ₹ outside Meta (Meta spend is added automatically)", "number"], ["brief", "Brief / what’s planned", "textarea"], ["link", "Link to creative or post (https)", "text"], ["reach", "Reach (non-Meta, by hand)", "number"], ["engagement", "Engagement (by hand)", "number"], ["messages", "Messages / DMs (by hand)", "number"], ["leads_count", "Leads (by hand)", "number"]]],
+  campaign: ["Campaign", [["name", "Name", "text"], ["status", "Status", "select", STATUSES], ["goal_id", "Goal it serves", "select", goalOpts], ["kind", "Type", "select", KINDS], ["channels", "Channels", "multi", CHANNELS], ["categories", "Content categories", "multi", catList], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["budget", "Budget ₹", "number"], ["spent", "Spent ₹ outside Meta (Meta spend is added automatically)", "number"], ["brief", "Brief / what’s planned", "textarea"], ["link", "Link to creative or post (https)", "text"], ["reach", "Reach (non-Meta, by hand)", "number"], ["engagement", "Engagement (by hand)", "number"], ["messages", "Messages / DMs (by hand)", "number"], ["leads_count", "Leads (by hand)", "number"]]],
   lead: ["Enquiry", [["date", "Date", "date"], ["source", "Where they came from", "select", ["", ...CHANNELS, "Walk-in", "Referral", "Phone"]], ["campaign_id", "Campaign (if known)", "select", campOpts], ["goal_id", "Goal", "select", goalOpts], ["interest", "Interested in", "text"], ["status", "Status", "select", LEAD_ST], ["value", "Value ₹ (optional)", "number"], ["note", "Note (no names or numbers)", "textarea"]]],
   metric: ["Tracked number", [["name", "Name (e.g. Instagram followers)", "text"], ["date", "Date", "date"], ["value", "Value", "number"], ["goal_id", "Goal", "select", goalOpts], ["note", "Note", "text"]]],
   snapshot: ["Numbers", [["platform", "Platform", "select", [["instagram", "Instagram"], ["facebook", "Facebook"]]], ["date", "Date", "date"], ["followers", "Followers", "number"], ["reach", "Reach that day (optional)", "number"]]],
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
-  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"]]],
+  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"]]],
   about: ["What we’re trying to achieve", [["objective", "In a few lines: the aim, who we want to reach, and what success looks like", "textarea"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
+const SHOW = { categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
+const fieldsFor = (kind) => FORMS[kind][1].filter(([k]) => !SHOW[k] || SHOW[k]());
 const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
 let editing = null;
 
 function openForm(kind, id) {
-  const [title, fields] = FORMS[kind];
+  const title = FORMS[kind][0], fields = fieldsFor(kind);
   const src = kind === "client" || kind === "about" ? cur : kind === "newclient" ? { accent: "#2f6b3a" } : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
   editing = { kind, id };
   const field = ([k, l, t, o]) => {
     const v = src[k] ?? "", opts = typeof o === "function" ? o() : o;
+    if (t === "lines") return `<label>${l}<textarea name="${k}" rows="7">${esc((v || []).join("\n"))}</textarea></label>`;
     if (t === "textarea") return `<label>${l}<textarea name="${k}">${esc(v)}</textarea></label>`;
     if (t === "select") return `<label>${l}<select name="${k}">${opts.map((x) => { const [a, b] = Array.isArray(x) ? x : [x, x || "—"]; return `<option value="${esc(a)}"${String(v) === String(a) ? " selected" : ""}>${esc(b)}</option>`; }).join("")}</select></label>`;
     if (t === "multi") return `<fieldset style="border:0;padding:0;margin:0"><legend style="font-size:14px;font-weight:600;margin-bottom:4px">${l}</legend><div class="multi">${opts.map((x) => `<label><input type="checkbox" name="${k}" value="${esc(x)}"${(v || []).includes(x) ? " checked" : ""}>${esc(x)}</label>`).join("")}</div></fieldset>`;
@@ -505,11 +515,12 @@ function openForm(kind, id) {
 
 $("#frm").addEventListener("submit", async (e) => {
   e.preventDefault(); if (!editing) return;
-  const { kind, id } = editing, [, fields] = FORMS[kind], f = new FormData($("#frm")), o = {};
+  const { kind, id } = editing, fields = fieldsFor(kind), f = new FormData($("#frm")), o = {};
   let logoFile = null;
   for (const [k, , t] of fields) {
     if (t === "file") { const x = f.get(k); if (x && x.size) logoFile = x; continue; }
     if (t === "multi") o[k] = f.getAll(k);
+    else if (t === "lines") o[k] = [...new Set(String(f.get(k) || "").split("\n").map((x) => x.trim()).filter(Boolean))];
     else if (t === "check") o[k] = f.has(k);
     else if (t === "number") { const x = f.get(k); o[k] = x === "" ? null : Number(x); }
     else { const x = String(f.get(k) ?? "").trim(); o[k] = x === "" && (t === "date" || t === "select") ? null : x; }
@@ -588,7 +599,7 @@ document.addEventListener("click", (e) => {
   else if (t.dataset.resp) openResp(t.dataset.id, t.dataset.resp);
   else if (t.dataset.mlist) openMetricList(t.dataset.mlist);
   else if (t.dataset.open) {
-    e.preventDefault(); location.hash = "campaigns"; $("#fStatus").value = ""; $("#fGoal").value = ""; renderCamps();
+    e.preventDefault(); location.hash = "campaigns"; $("#fStatus").value = ""; $("#fGoal").value = ""; $("#fCtg").value = ""; renderCamps();
     setTimeout(() => { const el = document.getElementById("c-" + t.dataset.open); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.style.outline = "3px solid var(--warn)"; setTimeout(() => (el.style.outline = ""), 1800); } }, 60);
   }
 });
@@ -619,7 +630,7 @@ $("#copyLink").addEventListener("click", async () => {
 });
 $("#addClient").addEventListener("click", () => openForm("newclient"));
 $("#fStatus").innerHTML += STATUSES.map((s) => `<option>${s}</option>`).join("");
-$("#fStatus").addEventListener("change", renderCamps); $("#fGoal").addEventListener("change", renderCamps);
+$("#fStatus").addEventListener("change", renderCamps); $("#fGoal").addEventListener("change", renderCamps); $("#fCtg").addEventListener("change", renderCamps);
 $("#mPrev").addEventListener("click", () => { ym = ym[1] ? [ym[0], ym[1] - 1] : [ym[0] - 1, 11]; render(); });
 $("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 1] : [ym[0] + 1, 0]; render(); });
 
