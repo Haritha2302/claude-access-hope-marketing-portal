@@ -235,14 +235,14 @@ function postHasRes(p) { return POST_RES.some(([k]) => num(p[k])) || num(p.boost
 function resGrid(vals) { return `<div class="res">${vals.map(([v, l]) => `<div><b>${v}</b>${l}</div>`).join("")}</div>`; }
 /* ---------- images and videos ---------- */
 const MAX_MB = 50; // bucket limit set in migration 002
-function mediaStrip(kind, id) {
+function mediaStrip(kind, id, viewOnly) {
   if (!has.media) return "";
   const ms = D.media.filter((m) => m[kind + "_id"] === id);
-  if (!ms.length && !isAgency) return "";
+  if (!ms.length && (!isAgency || viewOnly)) return "";
   return `<div class="media">${ms.map((m) => {
     const u = urls[m.path], vid = /^video\//.test(m.mime || ""), img = /^image\//.test(m.mime || "");
     return `<button type="button" class="th${vid ? " vid" : img ? "" : " file"}" data-media="${esc(m.id)}" title="${esc(m.name)}" aria-label="Open ${esc(m.name)}">${!u ? "" : img ? `<img src="${esc(u)}" alt="" loading="lazy">` : vid ? `<video src="${esc(u)}#t=0.1" preload="metadata" muted playsinline></video>` : esc(m.name)}</button>`;
-  }).join("")}${isAgency ? `<button type="button" class="ghost" data-addmedia="${kind}" data-id="${esc(id)}">${ms.length ? "Add more" : "Add images or videos"}</button>` : ""}</div>`;
+  }).join("")}${isAgency && !viewOnly ? `<button type="button" class="ghost" data-addmedia="${kind}" data-id="${esc(id)}">${ms.length ? "Add more" : "Add images or videos"}</button>` : ""}</div>`;
 }
 let mediaFor = null;
 async function uploadMedia(files) {
@@ -553,10 +553,32 @@ $("#tlPer").addEventListener("change", () => {
 });
 ["#tlFrom", "#tlTo"].forEach((id) => $(id).addEventListener("change", () => cur && renderTimeline()));
 
+// Top of the Overview: everything waiting for the client's approval, with the approve buttons right there.
 function renderAppr() {
-  const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), ds = D.documents.filter((d) => d.review_status === "Needs review"), pp = D.plan.filter((p) => p.stage === "Awaiting approval"), box = $("#apprBox"), n = ps.length + ds.length + pp.length;
-  box.classList.toggle("hidden", !n);
-  box.innerHTML = `<div class="notice"><b>${n} item${n === 1 ? "" : "s"} waiting for approval:</b> ${[...ps.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`), ...pp.map((p) => `<a href="#posts">${esc(p.title)} (post)</a>`), ...ds.map((d) => `<a href="#documents">${esc(d.name)}</a>`)].join(", ")}</div>`;
+  const answered = (c) => role === "client" && latestApprovals(c.id).some((a) => (me ? a.user_id === me.id : a.by_email === saved("hope.name") + " (via link)"));
+  const cs = D.campaigns.filter((c) => c.status === "Awaiting approval" && !answered(c)), ds = D.documents.filter((d) => d.review_status === "Needs review" && !d.internal);
+  const pp = D.plan.filter((p) => p.stage === "Awaiting approval").sort((a, b) => (a.post_date || "9999").localeCompare(b.post_date || "9999"));
+  const box = $("#apprBox"), n = cs.length + ds.length + pp.length, client = role === "client";
+  box.classList.toggle("hidden", !n); if (!n) { box.innerHTML = ""; return; }
+  const clamp = (t) => t ? `<p style="margin:0;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden">${esc(t)}</p>` : "";
+  const btns = (attr, id, yes, no) => client ? `<div class="acts" style="justify-content:flex-start;margin-top:auto"><button class="pri" ${attr}="${yes}" data-id="${esc(id)}">Approve</button><button ${attr}="${no}" data-id="${esc(id)}">Request changes</button></div>` : "";
+  const card = (type, title, when, body, extra, actions) => `<article class="card"><div class="row" style="margin:0"><span class="chip">${type}</span><span class="small">${when}</span></div><h3>${esc(title)}</h3>${body}${extra}${actions}</article>`;
+  const items = [
+    ...pp.map((p) => { const link = safeUrl(p.link);
+      return card("Post", p.title, p.post_date ? "Goes out " + fd(p.post_date) : "Date to be set",
+        `<div class="chips">${[p.format, ...(p.platforms || [])].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>${p.campaign_id ? `<div class="small">Campaign: ${esc(campName(p.campaign_id))}</div>` : ""}${clamp(p.caption)}`,
+        mediaStrip("post", p.id, true) + (link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative</a>` : ""), btns("data-prev", p.id, "approved", "changes")); }),
+    ...cs.map((c) => { const link = safeUrl(c.link), aps = latestApprovals(c.id), mine = aps.find((a) => (me ? a.user_id === me.id : a.by_email === saved("hope.name") + " (via link)"));
+      return card("Campaign", c.name, c.start_date ? fd(c.start_date) + (c.end_date && c.end_date !== c.start_date ? " – " + fd(c.end_date) : "") : "Dates to be set", clamp(c.brief),
+        mediaStrip("campaign", c.id, true) + (link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative</a>` : "") + (mine ? `<div class="resp">You ${mine.decision === "approved" ? "approved this" : "asked for changes"}. The HOPE team will update it.</div>` : ""),
+        mine ? "" : btns("data-resp", c.id, "approved", "changes")); }),
+    ...ds.map((d) => { const u = urls[d.path];
+      return card("Document", d.name, d.created_at ? "Added " + fd(String(d.created_at).slice(0, 10)) : "", clamp(d.note),
+        u ? `<a href="${esc(u)}" target="_blank" rel="noopener">Open ${esc(d.name)}</a>` : "", btns("data-drev", d.id, "Approved", "Changes requested")); }),
+  ];
+  box.innerHTML = `<div class="panel appr"><div class="row"><h2>${client ? "Waiting for your approval" : "Waiting for client approval"} <span class="cnt">${n}</span></h2></div>
+    ${client ? "" : '<p class="small" style="margin-top:-6px">This is what the client sees at the top of their page, with Approve and Request changes buttons.</p>'}
+    <div class="cards">${items.join("")}</div></div>`;
 }
 
 function campCard(c) {

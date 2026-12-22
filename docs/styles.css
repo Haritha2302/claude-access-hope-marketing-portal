@@ -118,6 +118,11 @@ input[type=color]{padding:4px;height:44px;width:80px}
 .media .th.file{display:grid;place-items:center;color:#fff;font-size:11px;padding:4px;overflow-wrap:anywhere}
 .mview img,.mview video{max-width:100%;max-height:70vh;border-radius:10px;display:block;margin:0 auto;background:#111}
 
+/* Approvals at the top of the Overview */
+.panel.appr{border:2px solid var(--warn);background:color-mix(in srgb,var(--warn) 8%,var(--panel))}
+.panel.appr .cnt{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;border-radius:99px;background:var(--warn);color:#241a00;font-size:14px;vertical-align:middle}
+.panel.appr .card{display:flex;flex-direction:column;gap:8px}
+
 /* Opened from a private link: no account buttons */
 .client-link .acct, .client-link .out, .team-link .acct, .team-link .syncNow { display: none !important; }
 .open-link .login-only { display: none !important; }
