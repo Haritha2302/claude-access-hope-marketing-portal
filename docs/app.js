@@ -36,7 +36,7 @@ const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "me
 /* ---------- state ---------- */
 let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
 const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [], snaps: [], posts: [], plan: [], recs: [] };
-let has = { plan: false, recs: false }; // set once migration 008 has run
+let has = { plan: false, recs: false, postRes: false }; // set once migration 008 has run
 let urls = {};
 const now = new Date();
 let ym = [now.getFullYear(), now.getMonth()];
@@ -187,10 +187,10 @@ async function load() {
   const id = cur.id, q = (t, o, cols) => sb.from(t).select(cols || "*").eq("client_id", id).order(o || "id");
   const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date", linkKey ? "id,client_id,campaign_id,goal_id,date,source,interest,status,value,created_by,created_at" : "*"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at"), q("social_snapshots", "date"), q("social_posts", "posted_at")];
   if (isAgency) parts.push(q("internal_notes", "date"));
-  const extra = Promise.all([q("posts", "post_date"), q("recommendations", "sort")]);
+  const extra = Promise.all([q("posts", "post_date"), q("recommendations", "sort"), sb.from("posts").select("reach").limit(1)]);
   const r = await Promise.all(parts);
-  const [pp, rr] = await extra, gone = (x) => !!x.error && (/PGRST205|42P01/.test(x.error.code || "") || /schema cache|does not exist/.test(x.error.message || ""));
-  has = { plan: !gone(pp), recs: !gone(rr) }; D.plan = pp.data || []; D.recs = rr.data || [];
+  const [pp, rr, pr] = await extra, gone = (x) => !!x.error && (/PGRST205|42P01/.test(x.error.code || "") || /schema cache|does not exist/.test(x.error.message || ""));
+  has = { plan: !gone(pp), recs: !gone(rr), postRes: !gone(pp) && !pr.error }; D.plan = pp.data || []; D.recs = rr.data || [];
   if (!gone(pp) && pp.error) r.push(pp); if (!gone(rr) && rr.error) r.push(rr);
   const bad = r.find((x) => x.error);
   if (bad) say("Could not load everything: " + bad.error.message); else say("");
@@ -224,9 +224,15 @@ function goalCurrent(g) {
 function goalPct(g) { if (!num(g.target)) return 0; const b = num(g.baseline), t = num(g.target), c = goalCurrent(g); if (t === b) return c >= t ? 100 : 0; return Math.max(0, Math.min(100, ((c - b) / (t - b)) * 100)); }
 function results(c) {
   const ms = D.meta.filter((m) => m.campaign_id === c.id);
-  const s = (k, mk) => num(c[k]) + ms.reduce((a, m) => a + num(m[mk]), 0);
-  return { reach: s("reach", "reach"), engagement: s("engagement", "engagement"), messages: s("messages", "messages"), leads: s("leads_count", "leads"), spend: ms.reduce((a, m) => a + num(m.spend), 0), meta: ms.length, synced: ms.map((m) => m.synced_at).sort().at(-1) };
+  const ps = D.plan.filter((p) => p.campaign_id === c.id);
+  // Campaign total = what's entered on the campaign itself + its posts + synced Meta boosts.
+  const s = (k, mk, pk) => num(c[k]) + ps.reduce((a, p) => a + num(p[pk || k]), 0) + ms.reduce((a, m) => a + num(m[mk]), 0);
+  return { reach: s("reach", "reach"), engagement: s("engagement", "engagement"), clicks: s("link_clicks", "clicks"), messages: s("messages", "messages"), leads: s("leads_count", "leads"),
+    spend: ms.reduce((a, m) => a + num(m.spend), 0) + ps.reduce((a, p) => a + num(p.boost_spent), 0), fromPosts: ps.filter(postHasRes).length, meta: ms.length, synced: ms.map((m) => m.synced_at).sort().at(-1) };
 }
+const POST_RES = [["reach", "reach"], ["engagement", "engagement"], ["link_clicks", "link clicks"], ["messages", "messages"], ["leads_count", "leads"]];
+function postHasRes(p) { return POST_RES.some(([k]) => num(p[k])) || num(p.boost_spent) > 0; }
+function resGrid(vals) { return `<div class="res">${vals.map(([v, l]) => `<div><b>${v}</b>${l}</div>`).join("")}</div>`; }
 function latestApprovals(cid) {
   const by = new Map();
   for (const a of D.approvals.filter((x) => x.campaign_id === cid)) by.set(a.user_id || a.by_email, a);
@@ -360,6 +366,7 @@ function renderPlan() {
         <div class="chips">${[p.format, ...(p.platforms || [])].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("")}${(p.categories || []).map((x) => `<span class="chip ctg">${esc(x)}</span>`).join("")}${isBoost(p) ? `<span class="chip">Boosted${num(p.boost_planned) || num(p.boost_spent) ? ": " + rs(p.boost_spent) + " of " + rs(p.boost_planned) : ""}</span>` : ""}</div>
         ${p.campaign_id ? `<div class="small">Campaign: ${esc(campName(p.campaign_id))}</div>` : ""}
         ${p.caption ? `<p style="margin:0;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden">${esc(p.caption)}</p>` : ""}
+        ${postHasRes(p) ? resGrid([...POST_RES.filter(([k]) => p[k] != null).map(([k, l]) => [fmt(p[k]), l]), ...(num(p.boost_spent) ? [[rs(p.boost_spent), "spent"]] : [])]) : ""}
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${p.stage === "Posted" ? "Open post" : "Open creative"}</a>` : ""}
         ${p.reviewed_by ? `<div class="resp"><b>${esc(p.reviewed_by)}</b> ${p.stage === "Draft" ? "asked for changes" : "approved"}${p.review_note ? "<br>" + esc(p.review_note) : ""}</div>` : ""}
         ${canOk ? `<div class="acts" style="justify-content:flex-start"><button class="pri" data-prev="approved" data-id="${esc(p.id)}">Approve</button><button data-prev="changes" data-id="${esc(p.id)}">Request changes</button></div>` : ""}</div>
@@ -461,7 +468,7 @@ function campCard(c) {
   ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative or post</a>` : ""}
   ${has.plan ? (() => { const ps = D.plan.filter((p) => p.campaign_id === c.id), done = ps.filter((p) => p.stage === "Posted").length;
     return `<div class="small">${ps.length ? `<a href="#posts" data-pcamp="${esc(c.id)}">${ps.length} post${ps.length === 1 ? "" : "s"}</a> · ${done} posted${(() => { const pl = ps.reduce((x, p) => x + num(p.boost_planned), 0), sp = ps.reduce((x, p) => x + num(p.boost_spent), 0); return pl || sp ? ` · boosts ${rs(sp)} spent of ${rs(pl)} planned` : ""; })()}` : "No posts yet"}${isAgency ? ` · <button class="ghost" data-add="post" data-camp="${esc(c.id)}">Add post</button>` : ""}</div>`; })() : ""}
-  ${r.reach || r.engagement || r.messages || r.leads ? `<div class="res"><div><b>${fmt(r.reach)}</b>reach</div><div><b>${fmt(r.engagement)}</b>engagement</div><div><b>${fmt(r.messages)}</b>messages</div><div><b>${fmt(r.leads)}</b>leads</div></div>${r.meta ? `<div class="small">Includes ${r.meta} Meta boost${r.meta === 1 ? "" : "s"}, synced ${esc(new Date(r.synced).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</div>` : ""}` : ""}
+  ${r.reach || r.engagement || r.clicks || r.messages || r.leads || r.spend ? `${resGrid([[fmt(r.reach), "reach"], [fmt(r.engagement), "engagement"], ...(r.clicks ? [[fmt(r.clicks), "link clicks"]] : []), [fmt(r.messages), "messages"], [fmt(r.leads), "leads"], ...(r.spend ? [[rs(r.spend), "spent"]] : [])])}${r.fromPosts ? `<div class="small">Includes results from ${r.fromPosts} post${r.fromPosts === 1 ? "" : "s"}</div>` : ""}${r.meta ? `<div class="small">Includes ${r.meta} Meta boost${r.meta === 1 ? "" : "s"}, synced ${esc(new Date(r.synced).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</div>` : ""}` : ""}
   ${aps.map((a) => `<div class="resp"><b>${esc(a.by_email || "Client")}</b> ${a.decision === "approved" ? "approved" : "asked for changes"} · ${esc(new Date(a.created_at).toLocaleDateString("en-IN"))}${a.note ? `<br>${esc(a.note)}` : ""}</div>`).join("")}
   ${canApprove ? `<div class="acts" style="justify-content:flex-start"><button class="pri" data-resp="approved" data-id="${esc(c.id)}">${mine && mine.decision === "approved" ? "Approved ✓" : "Approve"}</button><button data-resp="changes" data-id="${esc(c.id)}">Request changes</button></div>` : ""}
   </article>`;
@@ -651,20 +658,20 @@ const goalOpts = () => [["", "— none —"], ...D.goals.map((g) => [g.id, g.tit
 const campOpts = () => [["", "— none —"], ...D.campaigns.map((c) => [c.id, c.name])];
 const FORMS = {
   goal: ["Goal", [["title", "Goal", "text"], ["description", "What success looks like", "textarea"], ["unit", "Unit (e.g. enquiries, ₹ avg bill)", "text"], ["baseline", "Starting point", "number"], ["target", "Target", "number"], ["track", "How progress is counted", "select", TRACK], ["current_value", "Current (if updated by hand)", "number"], ["due", "By date", "date"], ["status", "Status note", "select", ["", "On track", "At risk", "Achieved", "Not started"]], ["sort", "Sort order", "number"]]],
-  campaign: ["Campaign", [["name", "Name", "text"], ["status", "Status", "select", STATUSES], ["goal_id", "Goal it serves", "select", goalOpts], ["kind", "Type", "select", KINDS], ["channels", "Channels", "multi", CHANNELS], ["categories", "Content categories", "multi", catList], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["budget", "Budget ₹", "number"], ["spent", "Spent ₹ outside Meta (Meta spend is added automatically)", "number"], ["brief", "Brief / what’s planned", "textarea"], ["link", "Link to creative or post (https)", "text"], ["reach", "Reach (non-Meta, by hand)", "number"], ["engagement", "Engagement (by hand)", "number"], ["messages", "Messages / DMs (by hand)", "number"], ["leads_count", "Leads (by hand)", "number"]]],
+  campaign: ["Campaign", [["name", "Name", "text"], ["status", "Status", "select", STATUSES], ["goal_id", "Goal it serves", "select", goalOpts], ["kind", "Type", "select", KINDS], ["channels", "Channels", "multi", CHANNELS], ["categories", "Content categories", "multi", catList], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["budget", "Budget ₹", "number"], ["spent", "Spent ₹ outside Meta (Meta spend is added automatically)", "number"], ["brief", "Brief / what’s planned", "textarea"], ["link", "Link to creative or post (https)", "text"], ["reach", "Reach not on any post (by hand)", "number"], ["engagement", "Engagement not on any post", "number"], ["link_clicks", "Link clicks not on any post", "number"], ["messages", "Messages / DMs not on any post", "number"], ["leads_count", "Leads not on any post", "number"]]],
   lead: ["Enquiry", [["date", "Date", "date"], ["source", "Where they came from", "select", ["", ...CHANNELS, "Walk-in", "Referral", "Phone"]], ["campaign_id", "Campaign (if known)", "select", campOpts], ["goal_id", "Goal", "select", goalOpts], ["interest", "Interested in", "text"], ["status", "Status", "select", LEAD_ST], ["value", "Value ₹ (optional)", "number"], ["note", "Note (no names or numbers)", "textarea"]]],
   metric: ["Tracked number", [["name", "Name (e.g. Instagram followers)", "text"], ["date", "Date", "date"], ["value", "Value", "number"], ["goal_id", "Goal", "select", goalOpts], ["note", "Note", "text"]]],
   snapshot: ["Numbers", [["platform", "Platform", "select", [["instagram", "Instagram"], ["facebook", "Facebook"]]], ["date", "Date", "date"], ["followers", "Followers", "number"], ["reach", "Reach that day (optional)", "number"]]],
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
   client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"], ["boost_budget", "Monthly boost budget ₹ (before GST)", "number"], ["show_goals", "Show the Goals section (turn off to plan campaigns without goals)", "check"]]],
-  post: ["Post", [["title", "What the post is", "text"], ["post_date", "Post date", "date"], ["stage", "Stage", "select", POST_STAGES], ["campaign_id", "Campaign", "select", campOpts], ["platforms", "Platforms", "multi", PLATFORMS], ["format", "Format", "select", ["", ...FORMATS]], ["categories", "Content categories", "multi", catList], ["boosted", "Boosted", "check"], ["boost_planned", "Planned boost ₹ (before GST)", "number"], ["boost_spent", "Spent so far ₹ (before GST)", "number"], ["boost_start", "Boost starts", "date"], ["boost_end", "Boost ends", "date"], ["caption", "Caption or idea", "textarea"], ["link", "Link to creative or the live post (https)", "text"]]],
+  post: ["Post", [["title", "What the post is", "text"], ["post_date", "Post date", "date"], ["stage", "Stage", "select", POST_STAGES], ["campaign_id", "Campaign", "select", campOpts], ["platforms", "Platforms", "multi", PLATFORMS], ["format", "Format", "select", ["", ...FORMATS]], ["categories", "Content categories", "multi", catList], ["boosted", "Boosted", "check"], ["boost_planned", "Planned boost ₹ (before GST)", "number"], ["boost_spent", "Spent so far ₹ (before GST)", "number"], ["boost_start", "Boost starts", "date"], ["boost_end", "Boost ends", "date"], ["reach", "Results · Reach", "number"], ["engagement", "Results · Engagement (likes, comments, shares, saves)", "number"], ["link_clicks", "Results · Link clicks", "number"], ["messages", "Results · Messages / DMs", "number"], ["leads_count", "Results · Leads", "number"], ["caption", "Caption or idea", "textarea"], ["link", "Link to creative or the live post (https)", "text"]]],
   rec: ["Recommendation", [["title", "Recommendation", "text"], ["detail", "What we recommend", "textarea"], ["why", "Why it helps", "textarea"], ["priority", "Priority", "select", ["High", "Medium", "Low"]], ["owner", "Who does it", "select", ["Client", "HOPE", "Both"]], ["status", "Status", "select", REC_ST], ["due", "By date (optional)", "date"], ["client_note", "Latest note", "textarea"], ["sort", "Sort order", "number"]]],
   about: ["What we’re trying to achieve", [["objective", "In a few lines: the aim, who we want to reach, and what success looks like", "textarea"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
-const SHOW = { boost_planned: boostOn, boost_spent: boostOn, boost_start: boostOn, boost_end: boostOn, boost_budget: boostOn, goal_id: () => showGoals(), show_goals: () => "show_goals" in cur, categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
-const fieldsFor = (kind) => FORMS[kind][1].filter(([k]) => !SHOW[k] || SHOW[k]());
+const SHOW = { "post.reach": () => has.postRes, "post.engagement": () => has.postRes, "post.link_clicks": () => has.postRes, "post.messages": () => has.postRes, "post.leads_count": () => has.postRes, "campaign.link_clicks": () => has.postRes, boost_planned: boostOn, boost_spent: boostOn, boost_start: boostOn, boost_end: boostOn, boost_budget: boostOn, goal_id: () => showGoals(), show_goals: () => "show_goals" in cur, categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
+const fieldsFor = (kind) => FORMS[kind][1].filter(([k]) => { const f = SHOW[kind + "." + k] || SHOW[k]; return !f || f(); });
 const listFor = { post: "plan", rec: "recs", goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
 let editing = null;
 

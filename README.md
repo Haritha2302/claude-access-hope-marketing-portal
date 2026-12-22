@@ -35,6 +35,10 @@ supabase/
 - **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
 - **Clear a client's plan:** **Edit client → Clear all goals and campaigns…** Enquiries, numbers, documents and updates are kept.
 
+## Results per post
+
+Run `supabase/migrations/010-post-results.sql`. Each post then has reach, engagement, link clicks, messages and leads. Campaign cards add up their posts, plus anything entered on the campaign itself ("not on any post") and synced Meta boosts.
+
 ## Boost spend
 
 Run `supabase/migrations/009-boost-spend.sql`. Set a monthly boost budget under **Edit client**, and a planned and spent amount on each boosted post. The Overview shows budget, planned and spent for the month at the top, with the 18% GST total, and flags boosts that went over plan.
