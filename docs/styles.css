@@ -109,6 +109,15 @@ input[type=color]{padding:4px;height:44px;width:80px}
 .bbar.over .sp{background:var(--bad)}
 .over-t{color:var(--bad);font-weight:600}
 
+/* Images and videos on posts and campaigns */
+.mview+.small+.acts .btn,.acts a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.media{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.media .th{width:64px;height:64px;min-height:0;padding:0;border-radius:8px;overflow:hidden;border:1px solid var(--line);position:relative;background:#1d1d1d;cursor:pointer}
+.media .th img,.media .th video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.media .th.vid::after{content:"▶";position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:18px;text-shadow:0 1px 3px #000}
+.media .th.file{display:grid;place-items:center;color:#fff;font-size:11px;padding:4px;overflow-wrap:anywhere}
+.mview img,.mview video{max-width:100%;max-height:70vh;border-radius:10px;display:block;margin:0 auto;background:#111}
+
 /* Opened from a private link: no account buttons */
 .client-link .acct, .client-link .out, .team-link .acct, .team-link .syncNow { display: none !important; }
 .open-link .login-only { display: none !important; }

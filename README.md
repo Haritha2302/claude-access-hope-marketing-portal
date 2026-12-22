@@ -39,6 +39,10 @@ When `app.js` or `styles.css` changes, bump the `?v=` value on both in `docs/ind
 - **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
 - **Clear a client's plan:** **Edit client → Clear all goals and campaigns…** Enquiries, numbers, documents and updates are kept.
 
+## Images and videos
+
+Run `supabase/migrations/011-media.sql`. The HOPE team can then add images and videos to any post or campaign ("Add images or videos"). They are stored in your own Supabase Storage, in the private `client-files` bucket. Clients can view and download them. Each file can be up to 50 MB.
+
 ## Results per post
 
 Run `supabase/migrations/010-post-results.sql`. Each post then has reach, engagement, link clicks, messages and leads. Campaign cards add up their posts, plus anything entered on the campaign itself ("not on any post") and synced Meta boosts.
