@@ -30,6 +30,10 @@ supabase/
 
 ---
 
+## Releasing a change
+
+When `app.js` or `styles.css` changes, bump the `?v=` value on both in `docs/index.html` and the "Portal version" line, so browsers load the new files instead of an old saved copy.
+
 ## Overview text and starting a fresh plan
 
 - **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
