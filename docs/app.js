@@ -58,6 +58,11 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 const goalName = (id) => (D.goals.find((g) => g.id === id) || {}).title || "";
 const campName = (id) => (D.campaigns.find((c) => c.id === id) || {}).name || "";
 // Content categories: each client keeps its own list (migration 006). Tags no longer on the list still show.
+const GST = 0.18;
+const rs = (n) => "₹" + fmt(Math.round(num(n)));
+const boostOn = () => "boost_budget" in cur; // migration 009
+const boostDay = (p) => p.boost_start || p.post_date;
+const isBoost = (p) => p.boosted || num(p.boost_planned) > 0 || num(p.boost_spent) > 0;
 const showGoals = () => cur.show_goals !== false;
 const catList = () => cur.content_categories || [];
 const catsInUse = () => [...new Set([...catList(), ...D.campaigns.flatMap((c) => c.categories || [])])];
@@ -248,7 +253,7 @@ function render() {
   $("#goalsPanel").classList.toggle("hidden", !sg); $("#ovGrid").classList.toggle("solo", !sg);
   $("#kpiGoals").classList.toggle("hidden", !sg); $("#kpis").classList.toggle("three", !sg);
   $("#fGoal").classList.toggle("hidden", !sg); if (!sg) $("#fGoal").value = "";
-  renderAbout(); renderStages(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); renderPlan(); renderRecs(); if (isAgency) renderInternal();
+  renderAbout(); renderBoost(); renderStages(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); renderPlan(); renderRecs(); if (isAgency) renderInternal();
   $("#tabPosts").classList.toggle("hidden", !has.plan); $("#tabRecs").classList.toggle("hidden", !has.recs);
 }
 
@@ -273,6 +278,31 @@ function stagePeriod() {
   }
   return [mStart(), mEnd()];
 }
+// Boost spend for the month shown at the top. A boost belongs to the month it starts (or the post's date).
+function renderBoost() {
+  const box = $("#boostBox"), ps = has.plan && boostOn() ? D.plan.filter((p) => isBoost(p) && inMonth(boostDay(p))) : [];
+  const budget = num(cur.boost_budget), plan = ps.reduce((a, p) => a + num(p.boost_planned), 0), spent = ps.reduce((a, p) => a + num(p.boost_spent), 0);
+  box.classList.toggle("hidden", !(has.plan && boostOn() && (isAgency || budget || ps.length)));
+  if (box.classList.contains("hidden")) return;
+  $("#bTitle").textContent = "Boost spend · " + mStart().toLocaleDateString("en-IN", { month: "long" });
+  const fig = (v, l, sub) => `<div><b>${v}</b>${l}${sub ? `<div class="small">${sub}</div>` : ""}</div>`;
+  $("#bFigs").innerHTML = fig(budget ? rs(budget) : "–", "monthly budget", budget ? rs(budget * (1 + GST)) + " with GST" : (isAgency ? "set under Edit client" : ""))
+    + fig(rs(plan), "planned on posts", plan ? rs(plan * (1 + GST)) + " with GST" : "")
+    + fig(rs(spent), "spent so far", spent ? rs(spent * (1 + GST)) + " with GST" : "")
+    + fig(budget ? rs(Math.max(budget - spent, 0)) : "–", "left this month", budget && plan < budget ? rs(budget - plan) + " not yet planned" : budget && plan > budget ? `<span class="over-t">plan is ${rs(plan - budget)} over budget</span>` : "");
+  const top = Math.max(budget, plan, spent, 1), bar = $("#bBar");
+  bar.querySelector(".sp").style.width = (spent / top) * 100 + "%"; bar.querySelector(".pl").style.width = (plan / top) * 100 + "%";
+  bar.classList.toggle("over", !!budget && spent > budget);
+  bar.setAttribute("aria-label", `${rs(spent)} spent, ${rs(plan)} planned${budget ? ", budget " + rs(budget) : ""}`);
+  $("#bNote").textContent = "Dark bar: spent. Light bar: planned. Amounts are before GST; Meta adds 18% GST when it bills.";
+  const over = ps.filter((p) => num(p.boost_planned) && num(p.boost_spent) > num(p.boost_planned));
+  $("#bList").innerHTML = ps.length ? `<table class="stack"><thead><tr><th>Post</th><th>Boost dates</th><th class="n">Planned</th><th class="n">Spent</th></tr></thead><tbody>${ps.sort((a, b) => String(boostDay(a)).localeCompare(String(boostDay(b)))).map((p) => {
+    const o = num(p.boost_planned) && num(p.boost_spent) > num(p.boost_planned);
+    return `<tr><td>${esc(p.title)}<div class="small">${esc(p.stage)}</div></td><td>${p.boost_start ? fd(p.boost_start) + (p.boost_end ? " – " + fd(p.boost_end) : "") : fd(p.post_date)}</td><td class="n">${rs(p.boost_planned)}</td><td class="n${o ? " over-t" : ""}">${rs(p.boost_spent)}${o ? " (over)" : ""}</td></tr>`;
+  }).join("")}</tbody></table>${over.length ? `<p class="small over-t" style="margin:6px 0 0">${over.length} boost${over.length === 1 ? " has" : "s have"} spent more than planned.</p>` : ""}` : `<div class="empty">No boosts planned for this month yet.${isAgency ? " Add a planned amount on a post." : ""}</div>`;
+}
+$("#bAll").addEventListener("click", () => { $("#pfWhen").value = "month"; $("#pfStage").value = ""; $("#pfCamp").value = ""; $("#pfCat").value = ""; setTimeout(renderPlan, 0); });
+
 function renderStages() {
   $("#sMonthOpt").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   const [a, b] = stagePeriod(), iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -327,7 +357,7 @@ function renderPlan() {
     const link = safeUrl(p.link), canOk = role === "client" && p.stage === "Awaiting approval";
     html += `<div class="prow"><span class="st s-${cls(p.stage)}">${esc(p.stage)}</span>
       <div style="display:grid;gap:6px"><h3>${esc(p.title)}</h3>
-        <div class="chips">${[p.format, ...(p.platforms || [])].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("")}${(p.categories || []).map((x) => `<span class="chip ctg">${esc(x)}</span>`).join("")}${p.boosted ? '<span class="chip">Boosted</span>' : ""}</div>
+        <div class="chips">${[p.format, ...(p.platforms || [])].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("")}${(p.categories || []).map((x) => `<span class="chip ctg">${esc(x)}</span>`).join("")}${isBoost(p) ? `<span class="chip">Boosted${num(p.boost_planned) || num(p.boost_spent) ? ": " + rs(p.boost_spent) + " of " + rs(p.boost_planned) : ""}</span>` : ""}</div>
         ${p.campaign_id ? `<div class="small">Campaign: ${esc(campName(p.campaign_id))}</div>` : ""}
         ${p.caption ? `<p style="margin:0;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden">${esc(p.caption)}</p>` : ""}
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${p.stage === "Posted" ? "Open post" : "Open creative"}</a>` : ""}
@@ -430,7 +460,7 @@ function campCard(c) {
   ${c.brief ? `<p style="margin:0;white-space:pre-wrap">${esc(c.brief)}</p>` : ""}
   ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative or post</a>` : ""}
   ${has.plan ? (() => { const ps = D.plan.filter((p) => p.campaign_id === c.id), done = ps.filter((p) => p.stage === "Posted").length;
-    return `<div class="small">${ps.length ? `<a href="#posts" data-pcamp="${esc(c.id)}">${ps.length} post${ps.length === 1 ? "" : "s"}</a> · ${done} posted` : "No posts yet"}${isAgency ? ` · <button class="ghost" data-add="post" data-camp="${esc(c.id)}">Add post</button>` : ""}</div>`; })() : ""}
+    return `<div class="small">${ps.length ? `<a href="#posts" data-pcamp="${esc(c.id)}">${ps.length} post${ps.length === 1 ? "" : "s"}</a> · ${done} posted${(() => { const pl = ps.reduce((x, p) => x + num(p.boost_planned), 0), sp = ps.reduce((x, p) => x + num(p.boost_spent), 0); return pl || sp ? ` · boosts ${rs(sp)} spent of ${rs(pl)} planned` : ""; })()}` : "No posts yet"}${isAgency ? ` · <button class="ghost" data-add="post" data-camp="${esc(c.id)}">Add post</button>` : ""}</div>`; })() : ""}
   ${r.reach || r.engagement || r.messages || r.leads ? `<div class="res"><div><b>${fmt(r.reach)}</b>reach</div><div><b>${fmt(r.engagement)}</b>engagement</div><div><b>${fmt(r.messages)}</b>messages</div><div><b>${fmt(r.leads)}</b>leads</div></div>${r.meta ? `<div class="small">Includes ${r.meta} Meta boost${r.meta === 1 ? "" : "s"}, synced ${esc(new Date(r.synced).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</div>` : ""}` : ""}
   ${aps.map((a) => `<div class="resp"><b>${esc(a.by_email || "Client")}</b> ${a.decision === "approved" ? "approved" : "asked for changes"} · ${esc(new Date(a.created_at).toLocaleDateString("en-IN"))}${a.note ? `<br>${esc(a.note)}` : ""}</div>`).join("")}
   ${canApprove ? `<div class="acts" style="justify-content:flex-start"><button class="pri" data-resp="approved" data-id="${esc(c.id)}">${mine && mine.decision === "approved" ? "Approved ✓" : "Approve"}</button><button data-resp="changes" data-id="${esc(c.id)}">Request changes</button></div>` : ""}
@@ -627,13 +657,13 @@ const FORMS = {
   snapshot: ["Numbers", [["platform", "Platform", "select", [["instagram", "Instagram"], ["facebook", "Facebook"]]], ["date", "Date", "date"], ["followers", "Followers", "number"], ["reach", "Reach that day (optional)", "number"]]],
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
-  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"], ["show_goals", "Show the Goals section (turn off to plan campaigns without goals)", "check"]]],
-  post: ["Post", [["title", "What the post is", "text"], ["post_date", "Post date", "date"], ["stage", "Stage", "select", POST_STAGES], ["campaign_id", "Campaign", "select", campOpts], ["platforms", "Platforms", "multi", PLATFORMS], ["format", "Format", "select", ["", ...FORMATS]], ["categories", "Content categories", "multi", catList], ["boosted", "Boosted", "check"], ["caption", "Caption or idea", "textarea"], ["link", "Link to creative or the live post (https)", "text"]]],
+  client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"], ["boost_budget", "Monthly boost budget ₹ (before GST)", "number"], ["show_goals", "Show the Goals section (turn off to plan campaigns without goals)", "check"]]],
+  post: ["Post", [["title", "What the post is", "text"], ["post_date", "Post date", "date"], ["stage", "Stage", "select", POST_STAGES], ["campaign_id", "Campaign", "select", campOpts], ["platforms", "Platforms", "multi", PLATFORMS], ["format", "Format", "select", ["", ...FORMATS]], ["categories", "Content categories", "multi", catList], ["boosted", "Boosted", "check"], ["boost_planned", "Planned boost ₹ (before GST)", "number"], ["boost_spent", "Spent so far ₹ (before GST)", "number"], ["boost_start", "Boost starts", "date"], ["boost_end", "Boost ends", "date"], ["caption", "Caption or idea", "textarea"], ["link", "Link to creative or the live post (https)", "text"]]],
   rec: ["Recommendation", [["title", "Recommendation", "text"], ["detail", "What we recommend", "textarea"], ["why", "Why it helps", "textarea"], ["priority", "Priority", "select", ["High", "Medium", "Low"]], ["owner", "Who does it", "select", ["Client", "HOPE", "Both"]], ["status", "Status", "select", REC_ST], ["due", "By date (optional)", "date"], ["client_note", "Latest note", "textarea"], ["sort", "Sort order", "number"]]],
   about: ["What we’re trying to achieve", [["objective", "In a few lines: the aim, who we want to reach, and what success looks like", "textarea"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
-const SHOW = { goal_id: () => showGoals(), show_goals: () => "show_goals" in cur, categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
+const SHOW = { boost_planned: boostOn, boost_spent: boostOn, boost_start: boostOn, boost_end: boostOn, boost_budget: boostOn, goal_id: () => showGoals(), show_goals: () => "show_goals" in cur, categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
 const fieldsFor = (kind) => FORMS[kind][1].filter(([k]) => !SHOW[k] || SHOW[k]());
 const listFor = { post: "plan", rec: "recs", goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
 let editing = null;
@@ -676,6 +706,7 @@ $("#frm").addEventListener("submit", async (e) => {
     if (error) { $("#fErr").textContent = "Could not save: " + error.message; return; }
     $("#dlg").close(); load(); return;
   }
+  if (kind === "post" && (num(o.boost_planned) > 0 || num(o.boost_spent) > 0)) o.boosted = true;
   if (o.link && !safeUrl(o.link)) { $("#fErr").textContent = "Links must start with https://"; return; }
   if (o.accent && !o.accent.startsWith("#")) o.accent = "#" + o.accent;
   if (o.accent && !/^#[0-9a-f]{6}$/i.test(o.accent)) { $("#fErr").textContent = "Colour must look like #2f6b3a"; return; }

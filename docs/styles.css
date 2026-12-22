@@ -97,6 +97,12 @@ input[type=color]{padding:4px;height:44px;width:80px}
 .prow>.st{justify-self:start}.prow h3{margin:0;font-size:16px}.prow .acts{margin:0}
 @media(max-width:600px){.prow{grid-template-columns:minmax(0,1fr)}}
 
+/* Boost spend */
+.bbar{position:relative;height:14px;background:var(--soft);border-radius:99px;overflow:hidden;margin:12px 0 6px}
+.bbar i{position:absolute;left:0;top:0;bottom:0;border-radius:99px}.bbar .pl{background:color-mix(in srgb,var(--acc) 30%,transparent)}.bbar .sp{background:var(--acc);z-index:1}
+.bbar.over .sp{background:var(--bad)}
+.over-t{color:var(--bad);font-weight:600}
+
 /* Opened from a private link: no account buttons */
 .client-link .acct, .client-link .out, .team-link .acct, .team-link .syncNow { display: none !important; }
 .open-link .login-only { display: none !important; }
