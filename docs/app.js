@@ -20,6 +20,10 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, linkKey ? {
 } : {});
 
 /* ---------- constants ---------- */
+const POST_STAGES = ["Idea", "Draft", "Awaiting approval", "Approved", "Scheduled", "Posted"];
+const PLATFORMS = ["Instagram", "Facebook", "WhatsApp status", "Google Business", "YouTube", "LinkedIn", "Other"];
+const FORMATS = ["Image", "Carousel", "Reel", "Video", "Story", "Text"];
+const REC_ST = ["Suggested", "Agreed", "In progress", "Done", "Not now"];
 const STATUSES = ["Idea", "Planned", "In production", "Awaiting approval", "Live", "Completed", "Paused"];
 const CHANNELS = ["Instagram", "Facebook", "WhatsApp", "Google Business", "ChatGPT", "Print / magazine", "In-store / offline", "Website", "Influencer", "Other"];
 const KINDS = ["Boosted post", "Organic post", "Reel", "Story", "Print ad", "Offer / promotion", "Event", "Influencer visit", "Other"];
@@ -27,11 +31,12 @@ const LEAD_ST = ["Enquiry", "Booked", "Visited / converted", "Lost"];
 const TRACK = [["manual", "Update by hand"], ["leads", "Count linked enquiries"], ["bookings", "Count linked bookings"], ["metric", "Latest linked number"]];
 const DOC_CATS = ["Context", "Brand assets", "Creative for review", "Photos", "Reports", "Other"];
 const BUCKET = "client-files";
-const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal_notes", client: "clients" };
+const TABLE = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal_notes", client: "clients", post: "posts", rec: "recommendations" };
 
 /* ---------- state ---------- */
 let me = null, isAgency = false, clients = [], memberships = [], cur = null, role = null;
-const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [], snaps: [], posts: [] };
+const D = { goals: [], campaigns: [], leads: [], metrics: [], updates: [], internal: [], approvals: [], meta: [], documents: [], snaps: [], posts: [], plan: [], recs: [] };
+let has = { plan: false, recs: false }; // set once migration 008 has run
 let urls = {};
 const now = new Date();
 let ym = [now.getFullYear(), now.getMonth()];
@@ -177,10 +182,14 @@ async function load() {
   const id = cur.id, q = (t, o, cols) => sb.from(t).select(cols || "*").eq("client_id", id).order(o || "id");
   const parts = [q("goals", "sort"), q("campaigns", "start_date"), q("leads", "date", linkKey ? "id,client_id,campaign_id,goal_id,date,source,interest,status,value,created_by,created_at" : "*"), q("metrics", "date"), q("updates", "date"), q("approvals", "created_at"), q("meta_campaigns", "start_time"), q("documents", "created_at"), q("social_snapshots", "date"), q("social_posts", "posted_at")];
   if (isAgency) parts.push(q("internal_notes", "date"));
+  const extra = Promise.all([q("posts", "post_date"), q("recommendations", "sort")]);
   const r = await Promise.all(parts);
+  const [pp, rr] = await extra, gone = (x) => !!x.error && (/PGRST205|42P01/.test(x.error.code || "") || /schema cache|does not exist/.test(x.error.message || ""));
+  has = { plan: !gone(pp), recs: !gone(rr) }; D.plan = pp.data || []; D.recs = rr.data || [];
+  if (!gone(pp) && pp.error) r.push(pp); if (!gone(rr) && rr.error) r.push(rr);
   const bad = r.find((x) => x.error);
   if (bad) say("Could not load everything: " + bad.error.message); else say("");
-  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.documents, D.snaps, D.posts, D.internal] = r.map((x) => x.data || []);
+  [D.goals, D.campaigns, D.leads, D.metrics, D.updates, D.approvals, D.meta, D.documents, D.snaps, D.posts, D.internal] = r.slice(0, parts.length).map((x) => x.data || []);
   if (linkKey && isAgency) {
     const { data } = await sb.rpc("lead_notes", { cid: id });
     for (const n of data || []) { const l = D.leads.find((x) => x.id === n.id); if (l) l.note = n.note; }
@@ -231,7 +240,7 @@ function render() {
   $("#kGoals").textContent = D.goals.length ? onTrack + " / " + D.goals.length : "–";
   $("#kLive").textContent = D.campaigns.filter((c) => c.status === "Live" && overlaps(c)).length;
   $("#kLeads").textContent = D.leads.filter((l) => inMonth(l.date)).length;
-  $("#kAppr").textContent = D.campaigns.filter((c) => c.status === "Awaiting approval").length + D.documents.filter((d) => d.review_status === "Needs review").length;
+  $("#kAppr").textContent = D.campaigns.filter((c) => c.status === "Awaiting approval").length + D.documents.filter((d) => d.review_status === "Needs review").length + D.plan.filter((p) => p.stage === "Awaiting approval").length;
   $$(".adm").forEach((e) => e.classList.toggle("hidden", !isAgency));
   $("#editMeta").classList.toggle("hidden", !isAgency); $("#copyLink").classList.toggle("hidden", !(isAgency && cur.share_key)); $("#addClient").classList.toggle("hidden", !isAgency);
   $("#upBtn").classList.toggle("hidden", !(isAgency || role === "client")); $("#tabInt").classList.toggle("hidden", !isAgency);
@@ -239,7 +248,8 @@ function render() {
   $("#goalsPanel").classList.toggle("hidden", !sg); $("#ovGrid").classList.toggle("solo", !sg);
   $("#kpiGoals").classList.toggle("hidden", !sg); $("#kpis").classList.toggle("three", !sg);
   $("#fGoal").classList.toggle("hidden", !sg); if (!sg) $("#fGoal").value = "";
-  renderAbout(); renderStages(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); if (isAgency) renderInternal();
+  renderAbout(); renderStages(); renderGoals(); renderTimeline(); renderAppr(); renderCamps(); renderMeta(); renderResults(); renderUpdates(); renderDocs(); renderSocial(); renderPlan(); renderRecs(); if (isAgency) renderInternal();
+  $("#tabPosts").classList.toggle("hidden", !has.plan); $("#tabRecs").classList.toggle("hidden", !has.recs);
 }
 
 // Shown once migration 005 has added the column; clients see it only when there is text.
@@ -267,14 +277,18 @@ function renderStages() {
   $("#sMonthOpt").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   const [a, b] = stagePeriod(), iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const A = iso(a), Z = iso(b);
-  const inP = D.campaigns.filter((c) => c.start_date && c.start_date <= Z && (c.end_date || c.start_date) >= A);
-  const undated = D.campaigns.filter((c) => !c.start_date && c.status !== "Completed").length;
-  $("#stages").innerHTML = STATUSES.map((s) => {
+  $("#sWhat").classList.toggle("hidden", !has.plan);
+  const posts = has.plan && $("#sWhat").value === "posts", word = posts ? "post" : "campaign";
+  $("#stTitle").textContent = posts ? "Post stages" : "Campaign stages";
+  const inP = posts ? D.plan.filter((p) => p.post_date && p.post_date >= A && p.post_date <= Z).map((p) => ({ status: p.stage }))
+    : D.campaigns.filter((c) => c.start_date && c.start_date <= Z && (c.end_date || c.start_date) >= A);
+  const undated = posts ? D.plan.filter((p) => !p.post_date).length : D.campaigns.filter((c) => !c.start_date && c.status !== "Completed").length;
+  $("#stages").innerHTML = (posts ? POST_STAGES : STATUSES).map((s) => {
     const n = inP.filter((c) => c.status === s).length;
-    return `<button type="button" class="stage${n ? "" : " zero"}" data-stage="${esc(s)}" aria-label="${n} ${esc(s)}, show these campaigns"><b>${n}</b><span class="st s-${cls(s)}">${esc(s)}</span></button>`;
+    return `<button type="button" class="stage${n ? "" : " zero"}" data-stage="${esc(s)}" data-kind="${word}" aria-label="${n} ${esc(s)}, show these ${word}s"><b>${n}</b><span class="st s-${cls(s)}">${esc(s)}</span></button>`;
   }).join("");
   const span = a.toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + " – " + b.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  $("#stageNote").textContent = `${inP.length} campaign${inP.length === 1 ? "" : "s"} running at some point ${span}.` + (undated ? ` ${undated} more ${undated === 1 ? "has" : "have"} no dates yet and ${undated === 1 ? "isn’t" : "aren’t"} counted.` : "");
+  $("#stageNote").textContent = (posts ? `${inP.length} post${inP.length === 1 ? "" : "s"} dated ${span}.` : `${inP.length} campaign${inP.length === 1 ? "" : "s"} running at some point ${span}.`) + (undated ? ` ${undated} more ${undated === 1 ? "has" : "have"} no dates yet and ${undated === 1 ? "isn’t" : "aren’t"} counted.` : "");
 }
 $("#sPer").addEventListener("change", () => {
   const custom = $("#sPer").value === "custom";
@@ -282,10 +296,94 @@ $("#sPer").addEventListener("change", () => {
   if (custom && !$("#sFrom").value) { const [a, b] = [mStart(), mEnd()], iso = (d) => d.toLocaleDateString("en-CA"); $("#sFrom").value = iso(a); $("#sTo").value = iso(b); }
   if (cur) renderStages();
 });
+$("#sWhat").addEventListener("change", () => cur && renderStages());
 ["#sFrom", "#sTo"].forEach((id) => $(id).addEventListener("change", () => cur && renderStages()));
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-stage]"); if (!t) return;
+  if (t.dataset.kind === "post") {
+    location.hash = "posts"; $("#pfWhen").value = $("#sPer").value === "month" ? "month" : "all";
+    $("#pfCamp").value = ""; $("#pfCat").value = ""; renderPlan(); $("#pfStage").value = t.dataset.stage; renderPlan(); return;
+  }
   location.hash = "campaigns"; $("#fStatus").value = t.dataset.stage; $("#fGoal").value = ""; $("#fCtg").value = ""; renderCamps();
+});
+
+/* ---------- posts ---------- */
+function renderPlan() {
+  if (!has.plan) return;
+  $("#pfMonthOpt").textContent = mStart().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const keep = (sel, opts, first) => { const v = sel.value; sel.innerHTML = `<option value="">${first}</option>` + opts.map(([a, b]) => `<option value="${esc(a)}">${esc(b)}</option>`).join(""); sel.value = opts.some(([a]) => a === v) ? v : ""; return sel.value; };
+  const fs = keep($("#pfStage"), POST_STAGES.map((s) => [s, s]), "All stages");
+  const fc = keep($("#pfCamp"), D.campaigns.map((c) => [c.id, c.name]), "All campaigns");
+  const cats = [...new Set([...catList(), ...D.plan.flatMap((p) => p.categories || [])])];
+  const fk = keep($("#pfCat"), cats.map((x) => [x, x]), "All categories"); $("#pfCat").classList.toggle("hidden", !cats.length);
+  const month = $("#pfWhen").value === "month";
+  const ps = D.plan.filter((p) => (!fs || p.stage === fs) && (!fc || p.campaign_id === fc) && (!fk || (p.categories || []).includes(fk)) && (!month || !p.post_date || inMonth(p.post_date)))
+    .sort((a, b) => (a.post_date || "9999").localeCompare(b.post_date || "9999"));
+  if (!ps.length) { $("#plan").innerHTML = `<div class="empty">${D.plan.length ? "No posts match." : "No posts planned yet." + (isAgency ? " Press “Add post”, or “Add post” on a campaign." : "")}</div>`; return; }
+  let day = null, html = "";
+  for (const p of ps) {
+    const d = p.post_date || "";
+    if (d !== day) { day = d; html += `<div class="pday">${d ? new Date(d + "T00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }) : "Not yet dated"}</div>`; }
+    const link = safeUrl(p.link), canOk = role === "client" && p.stage === "Awaiting approval";
+    html += `<div class="prow"><span class="st s-${cls(p.stage)}">${esc(p.stage)}</span>
+      <div style="display:grid;gap:6px"><h3>${esc(p.title)}</h3>
+        <div class="chips">${[p.format, ...(p.platforms || [])].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join("")}${(p.categories || []).map((x) => `<span class="chip ctg">${esc(x)}</span>`).join("")}${p.boosted ? '<span class="chip">Boosted</span>' : ""}</div>
+        ${p.campaign_id ? `<div class="small">Campaign: ${esc(campName(p.campaign_id))}</div>` : ""}
+        ${p.caption ? `<p style="margin:0;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden">${esc(p.caption)}</p>` : ""}
+        ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${p.stage === "Posted" ? "Open post" : "Open creative"}</a>` : ""}
+        ${p.reviewed_by ? `<div class="resp"><b>${esc(p.reviewed_by)}</b> ${p.stage === "Draft" ? "asked for changes" : "approved"}${p.review_note ? "<br>" + esc(p.review_note) : ""}</div>` : ""}
+        ${canOk ? `<div class="acts" style="justify-content:flex-start"><button class="pri" data-prev="approved" data-id="${esc(p.id)}">Approve</button><button data-prev="changes" data-id="${esc(p.id)}">Request changes</button></div>` : ""}</div>
+      <div>${isAgency ? `<button class="ghost" data-edit="post" data-id="${esc(p.id)}">Edit</button>` : ""}</div></div>`;
+  }
+  $("#plan").innerHTML = html;
+}
+["#pfWhen", "#pfStage", "#pfCamp", "#pfCat"].forEach((id) => $(id).addEventListener("change", renderPlan));
+function openPostReview(id, decision) {
+  const p = D.plan.find((x) => x.id === id) || {}; editing = null;
+  $("#frm").innerHTML = `<h2>${decision === "approved" ? "Approve" : "Request changes"}: ${esc(p.title)}</h2><label>${decision === "approved" ? "Any note (optional)" : "What should change?"}<textarea id="prNote"></textarea></label>${nameField()}<div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="${decision === "approved" ? "pri" : "warn"}" id="prGo">${decision === "approved" ? "Approve" : "Send request"}</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+  $("#prGo").onclick = async () => {
+    const by = byWhom(); if (!by) return;
+    const args = { p: id, decision, note: $("#prNote").value.trim() }; if (!me) args.reviewer = by.replace(" (via link)", "");
+    const { error } = await sb.rpc("review_post", args);
+    if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); load(); }
+  };
+}
+
+/* ---------- recommendations ---------- */
+function renderRecs() {
+  if (!has.recs) return;
+  const order = (s) => ["In progress", "Agreed", "Suggested", "Done", "Not now"].indexOf(s), pr = (p) => ["High", "Medium", "Low"].indexOf(p);
+  const rs = [...D.recs].sort((a, b) => order(a.status) - order(b.status) || pr(a.priority) - pr(b.priority) || num(a.sort) - num(b.sort));
+  const live = rs.filter((r) => r.status !== "Not now"), done = live.filter((r) => r.status === "Done").length;
+  $("#recSum").innerHTML = rs.length ? `<span class="chip"><b>${done} of ${live.length}</b> done</span>` + REC_ST.map((s) => [s, rs.filter((r) => r.status === s).length]).filter(([, n]) => n).map(([s, n]) => `<span class="chip">${esc(s)}: ${n}</span>`).join("") : "";
+  const canMove = isAgency || role === "client";
+  $("#recs").innerHTML = rs.length ? rs.map((r) => `<article class="card"${r.status === "Not now" || r.status === "Done" ? ' style="opacity:.75"' : ""}>
+    <div class="row" style="margin:0"><span class="st s-${cls(r.status)}">${esc(r.status)}</span><span class="small">${esc(r.priority || "")} priority</span>${isAgency ? `<button class="ghost" data-edit="rec" data-id="${esc(r.id)}">Edit</button>` : ""}</div>
+    <h3>${esc(r.title)}</h3>
+    <div class="meta"><span>Who: ${esc(r.owner || "Client")}</span>${r.due ? `<span>By ${fd(r.due)}</span>` : ""}</div>
+    ${r.detail ? `<p style="margin:0;white-space:pre-wrap">${esc(r.detail)}</p>` : ""}
+    ${r.why ? `<p class="small" style="margin:0;white-space:pre-wrap"><b>Why:</b> ${esc(r.why)}</p>` : ""}
+    ${r.client_note || r.updated_by ? `<div class="resp">${r.updated_by ? `<b>${esc(r.updated_by)}</b> · ${esc(new Date(r.updated_at).toLocaleDateString("en-IN"))}` : ""}${r.client_note ? (r.updated_by ? "<br>" : "") + esc(r.client_note) : ""}</div>` : ""}
+    ${canMove && !isAgency ? `<div class="acts" style="justify-content:flex-start"><button data-rmove="${esc(r.id)}">Update progress</button></div>` : ""}
+  </article>`).join("") : `<div class="empty">No recommendations yet.</div>`;
+}
+function openRecMove(id) {
+  const r = D.recs.find((x) => x.id === id) || {}; editing = null;
+  $("#frm").innerHTML = `<h2>${esc(r.title)}</h2><label>Where it stands<select id="rmSt">${REC_ST.map((s) => `<option${s === r.status ? " selected" : ""}>${s}</option>`).join("")}</select></label><label>Note (optional)<textarea id="rmNote">${esc(r.client_note)}</textarea></label>${nameField()}<div class="acts"><button type="button" data-close>Cancel</button><button type="button" class="pri" id="rmGo">Save</button></div><div id="fErr" class="small" style="color:var(--bad)"></div>`;
+  $("#dlg").showModal();
+  $("#rmGo").onclick = async () => {
+    const by = byWhom(); if (!by) return;
+    const args = { r: id, new_status: $("#rmSt").value, note: $("#rmNote").value.trim() }; if (!me) args.reviewer = by.replace(" (via link)", "");
+    const { error } = await sb.rpc("update_recommendation", args);
+    if (error) $("#fErr").textContent = error.message; else { $("#dlg").close(); load(); }
+  };
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-prev],[data-rmove],[data-pcamp]"); if (!t || !cur) return;
+  if (t.dataset.prev) openPostReview(t.dataset.id, t.dataset.prev);
+  else if (t.dataset.rmove) openRecMove(t.dataset.rmove);
+  else { e.preventDefault(); location.hash = "posts"; $("#pfWhen").value = "all"; $("#pfStage").value = ""; $("#pfCat").value = ""; renderPlan(); $("#pfCamp").value = t.dataset.pcamp; renderPlan(); }
 });
 
 function renderGoals() {
@@ -314,9 +412,9 @@ function renderTimeline() {
 }
 
 function renderAppr() {
-  const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), ds = D.documents.filter((d) => d.review_status === "Needs review"), box = $("#apprBox"), n = ps.length + ds.length;
+  const ps = D.campaigns.filter((c) => c.status === "Awaiting approval"), ds = D.documents.filter((d) => d.review_status === "Needs review"), pp = D.plan.filter((p) => p.stage === "Awaiting approval"), box = $("#apprBox"), n = ps.length + ds.length + pp.length;
   box.classList.toggle("hidden", !n);
-  box.innerHTML = `<div class="notice"><b>${n} item${n === 1 ? "" : "s"} waiting for approval:</b> ${[...ps.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`), ...ds.map((d) => `<a href="#documents">${esc(d.name)}</a>`)].join(", ")}</div>`;
+  box.innerHTML = `<div class="notice"><b>${n} item${n === 1 ? "" : "s"} waiting for approval:</b> ${[...ps.map((c) => `<a href="#campaigns" data-open="${esc(c.id)}">${esc(c.name)}</a>`), ...pp.map((p) => `<a href="#posts">${esc(p.title)} (post)</a>`), ...ds.map((d) => `<a href="#documents">${esc(d.name)}</a>`)].join(", ")}</div>`;
 }
 
 function campCard(c) {
@@ -331,6 +429,8 @@ function campCard(c) {
   ${c.goal_id && showGoals() ? `<div class="small">Goal: ${esc(goalName(c.goal_id))}</div>` : ""}
   ${c.brief ? `<p style="margin:0;white-space:pre-wrap">${esc(c.brief)}</p>` : ""}
   ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open creative or post</a>` : ""}
+  ${has.plan ? (() => { const ps = D.plan.filter((p) => p.campaign_id === c.id), done = ps.filter((p) => p.stage === "Posted").length;
+    return `<div class="small">${ps.length ? `<a href="#posts" data-pcamp="${esc(c.id)}">${ps.length} post${ps.length === 1 ? "" : "s"}</a> · ${done} posted` : "No posts yet"}${isAgency ? ` · <button class="ghost" data-add="post" data-camp="${esc(c.id)}">Add post</button>` : ""}</div>`; })() : ""}
   ${r.reach || r.engagement || r.messages || r.leads ? `<div class="res"><div><b>${fmt(r.reach)}</b>reach</div><div><b>${fmt(r.engagement)}</b>engagement</div><div><b>${fmt(r.messages)}</b>messages</div><div><b>${fmt(r.leads)}</b>leads</div></div>${r.meta ? `<div class="small">Includes ${r.meta} Meta boost${r.meta === 1 ? "" : "s"}, synced ${esc(new Date(r.synced).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</div>` : ""}` : ""}
   ${aps.map((a) => `<div class="resp"><b>${esc(a.by_email || "Client")}</b> ${a.decision === "approved" ? "approved" : "asked for changes"} · ${esc(new Date(a.created_at).toLocaleDateString("en-IN"))}${a.note ? `<br>${esc(a.note)}` : ""}</div>`).join("")}
   ${canApprove ? `<div class="acts" style="justify-content:flex-start"><button class="pri" data-resp="approved" data-id="${esc(c.id)}">${mine && mine.decision === "approved" ? "Approved ✓" : "Approve"}</button><button data-resp="changes" data-id="${esc(c.id)}">Request changes</button></div>` : ""}
@@ -528,17 +628,19 @@ const FORMS = {
   update: ["Update", [["date", "Date", "date"], ["title", "Headline", "text"], ["body", "What happened, what’s next", "textarea"]]],
   internal: ["Internal note", [["title", "Title", "text"], ["tag", "Tag (idea, to-do, contact…)", "text"], ["date", "Date", "date"], ["body", "Note", "textarea"], ["done", "Done", "check"]]],
   client: ["Client", [["name", "Client name", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["logo", "Logo (PNG, JPG or SVG; square works best)", "file"], ["meta_page_id", "Facebook Page ID", "text"], ["meta_ig_id", "Instagram account ID (filled in automatically by the sync)", "text"], ["meta_ad_account_id", "Meta ad account ID that pays for boosts (act_…)", "text"], ["content_categories", "Content categories for campaigns (one per line)", "lines"], ["show_goals", "Show the Goals section (turn off to plan campaigns without goals)", "check"]]],
+  post: ["Post", [["title", "What the post is", "text"], ["post_date", "Post date", "date"], ["stage", "Stage", "select", POST_STAGES], ["campaign_id", "Campaign", "select", campOpts], ["platforms", "Platforms", "multi", PLATFORMS], ["format", "Format", "select", ["", ...FORMATS]], ["categories", "Content categories", "multi", catList], ["boosted", "Boosted", "check"], ["caption", "Caption or idea", "textarea"], ["link", "Link to creative or the live post (https)", "text"]]],
+  rec: ["Recommendation", [["title", "Recommendation", "text"], ["detail", "What we recommend", "textarea"], ["why", "Why it helps", "textarea"], ["priority", "Priority", "select", ["High", "Medium", "Low"]], ["owner", "Who does it", "select", ["Client", "HOPE", "Both"]], ["status", "Status", "select", REC_ST], ["due", "By date (optional)", "date"], ["client_note", "Latest note", "textarea"], ["sort", "Sort order", "number"]]],
   about: ["What we’re trying to achieve", [["objective", "In a few lines: the aim, who we want to reach, and what success looks like", "textarea"]]],
   newclient: ["Client", [["name", "Client name", "text"], ["slug", "Short id for links (letters, numbers, dashes)", "text"], ["tagline", "Tagline", "text"], ["accent", "Brand colour", "color"], ["meta_ad_account_id", "Meta ad account ID (act_…, optional)", "text"]]],
 };
 const SHOW = { goal_id: () => showGoals(), show_goals: () => "show_goals" in cur, categories: () => catList().length > 0, content_categories: () => "content_categories" in cur };
 const fieldsFor = (kind) => FORMS[kind][1].filter(([k]) => !SHOW[k] || SHOW[k]());
-const listFor = { goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
+const listFor = { post: "plan", rec: "recs", goal: "goals", campaign: "campaigns", lead: "leads", metric: "metrics", update: "updates", internal: "internal" };
 let editing = null;
 
-function openForm(kind, id) {
+function openForm(kind, id, preset) {
   const title = FORMS[kind][0], fields = fieldsFor(kind);
-  const src = kind === "client" || kind === "about" ? cur : kind === "newclient" ? { accent: "#2f6b3a" } : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : undefined, track: "manual" };
+  const src = kind === "client" || kind === "about" ? cur : kind === "newclient" ? { accent: "#2f6b3a" } : id ? D[listFor[kind]].find((x) => x.id === id) || {} : { date: today(), status: kind === "lead" ? "Enquiry" : kind === "campaign" ? "Planned" : kind === "rec" ? "Suggested" : undefined, track: "manual", stage: "Idea", priority: "Medium", owner: "Client", post_date: kind === "post" ? today() : undefined, ...(preset || {}) };
   editing = { kind, id };
   const field = ([k, l, t, o]) => {
     const v = src[k] ?? "", opts = typeof o === "function" ? o() : o;
@@ -637,7 +739,7 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-add],[data-edit],[data-open],[data-resp],[data-mlist],[data-dedit],[data-drev]"); if (!t || !cur) return;
   if (t.dataset.dedit) { openDocEdit(t.dataset.dedit); return; }
   if (t.dataset.drev) { openDocReview(t.dataset.id, t.dataset.drev); return; }
-  if (t.dataset.add) openForm(t.dataset.add);
+  if (t.dataset.add) openForm(t.dataset.add, null, t.dataset.camp ? { campaign_id: t.dataset.camp } : null);
   else if (t.dataset.edit) { if ($("#dlg").open) $("#dlg").close(); openForm(t.dataset.edit, t.dataset.id); }
   else if (t.dataset.resp) openResp(t.dataset.id, t.dataset.resp);
   else if (t.dataset.mlist) openMetricList(t.dataset.mlist);
@@ -680,7 +782,7 @@ $("#mNext").addEventListener("click", () => { ym = ym[1] < 11 ? [ym[0], ym[1] + 
 /* ---------- routing ---------- */
 function route() {
   let h = location.hash.slice(1);
-  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal"].includes(h) || (h === "internal" && !isAgency) || (h === "documents" && role === "viewer")) h = "overview";
+  if (!["overview", "campaigns", "results", "social", "documents", "updates", "internal", "posts", "recs"].includes(h) || (h === "posts" && !has.plan) || (h === "recs" && !has.recs) || (h === "internal" && !isAgency) || (h === "documents" && role === "viewer")) h = "overview";
   $$("section.view").forEach((s) => s.classList.toggle("on", s.id === "v-" + h));
   $$("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === h));
 }

@@ -87,6 +87,16 @@ input[type=color]{padding:4px;height:44px;width:80px}
 .kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:600px){.kpis.three{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.three .kpi:last-child{grid-column:span 2}}
 
+/* Post stages and recommendation statuses */
+.s-Draft{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--ink)}.s-Approved{background:color-mix(in srgb,var(--acc) 40%,transparent);color:var(--ink)}
+.s-Scheduled{background:color-mix(in srgb,var(--acc) 65%,transparent);color:#fff}.s-Posted{background:var(--acc);color:#fff}
+.s-Suggested{background:var(--soft);color:var(--ink)}.s-Agreed{background:color-mix(in srgb,var(--acc) 22%,transparent);color:var(--ink)}
+.s-In-progress{background:var(--warn);color:#241a00}.s-Done{background:var(--acc);color:#fff}.s-Not-now{background:var(--soft);color:var(--mute)}
+.pday{margin:18px 0 8px;font:600 15px Outfit,sans-serif;color:var(--mute)}
+.prow{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:4px 14px;align-items:start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px}
+.prow>.st{justify-self:start}.prow h3{margin:0;font-size:16px}.prow .acts{margin:0}
+@media(max-width:600px){.prow{grid-template-columns:minmax(0,1fr)}}
+
 /* Opened from a private link: no account buttons */
 .client-link .acct, .client-link .out, .team-link .acct, .team-link .syncNow { display: none !important; }
 .open-link .login-only { display: none !important; }

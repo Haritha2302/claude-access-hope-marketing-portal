@@ -35,6 +35,13 @@ supabase/
 - **What we're trying to achieve:** run `supabase/migrations/005-what-we-want-to-achieve.sql` once, then press **Edit** on that section of the client's Overview.
 - **Clear a client's plan:** **Edit client → Clear all goals and campaigns…** Enquiries, numbers, documents and updates are kept.
 
+## Posts and recommendations
+
+Run `supabase/migrations/008-posts-and-recommendations.sql`. Two tabs appear:
+
+- **Posts:** each post with its date, platforms, format, categories and stage (Idea → Draft → Awaiting approval → Approved → Scheduled → Posted), optionally inside a campaign. Clients approve posts that are *Awaiting approval*. The stage snapshot on the Overview can count posts or campaigns.
+- **Recommendations:** what you suggest the client does (e.g. professional photos), with priority, who does it and a date. The client marks each one Agreed, In progress, Done or Not now, with a note.
+
 ## Goals are optional
 
 Run `supabase/migrations/007-optional-goals.sql`. Then **Edit client → Show the Goals section** turns goals off for that client: the Goals panel, the "goals on track" figure and goal fields are hidden. Goals already entered are kept.

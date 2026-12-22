@@ -48,7 +48,7 @@
   </div>
 </div></header>
 <nav class="tabs"><div class="wrap">
-  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#social" data-v="social">Social</a><a href="#documents" data-v="documents" class="login-only">Documents</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
+  <a href="#overview" data-v="overview">Overview</a><a href="#campaigns" data-v="campaigns">Campaigns</a><a href="#posts" data-v="posts" id="tabPosts" class="hidden">Posts</a><a href="#results" data-v="results">Enquiries &amp; results</a><a href="#social" data-v="social">Social</a><a href="#documents" data-v="documents" class="login-only">Documents</a><a href="#recs" data-v="recs" id="tabRecs" class="hidden">Recommendations</a><a href="#updates" data-v="updates">Updates</a><a href="#internal" data-v="internal" id="tabInt" class="hidden">Internal</a>
 </div></nav>
 <main class="band"><div class="wrap">
   <div id="msg" class="notice hidden" role="status"></div>
@@ -57,7 +57,8 @@
     <div id="apprBox" class="hidden" style="margin-bottom:18px"></div>
     <div class="panel hidden" id="aboutBox" style="margin-bottom:18px"><div class="row"><h2>What we’re trying to achieve</h2><button class="adm hidden" id="editAbout">Edit</button></div><p id="about" style="margin:0;white-space:pre-wrap"></p></div>
     <div class="panel" id="stageBox" style="margin-bottom:18px">
-      <div class="row"><h2>Campaign stages</h2><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <div class="row"><h2 id="stTitle">Campaign stages</h2><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="f hidden" id="sWhat" aria-label="Count"><option value="posts">Posts</option><option value="campaigns">Campaigns</option></select>
         <select class="f" id="sPer" aria-label="Period"><option value="month" id="sMonthOpt">Selected month</option><option value="week">This week</option><option value="next30">Next 30 days</option><option value="custom">Choose dates</option></select>
         <span id="sCustom" style="display:none;gap:6px;align-items:center"><input type="date" class="f" id="sFrom" aria-label="From"> to <input type="date" class="f" id="sTo" aria-label="To"></span></div></div>
       <div class="stages" id="stages"></div><div id="stageNote" class="small" style="margin-top:8px"></div>
@@ -99,6 +100,23 @@
     <div class="row"><h2>Documents</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="f" id="fCat" aria-label="Filter by category"><option value="">All categories</option></select><button class="pri hidden" id="upBtn">Upload files</button></div></div>
     <p class="small" style="margin-top:-6px">Briefs, brand material, photos, creatives for review and reports. Files are stored privately; links expire after an hour.</p>
     <div class="cards" id="docs"></div>
+  </section>
+
+  <section class="view" id="v-posts">
+    <div class="row"><h2>Posts</h2><div style="display:flex;gap:8px;flex-wrap:wrap">
+      <select class="f" id="pfWhen" aria-label="Which posts"><option value="month" id="pfMonthOpt">Selected month</option><option value="all">All posts</option></select>
+      <select class="f" id="pfStage" aria-label="Filter by stage"><option value="">All stages</option></select>
+      <select class="f" id="pfCamp" aria-label="Filter by campaign"><option value="">All campaigns</option></select>
+      <select class="f hidden" id="pfCat" aria-label="Filter by category"><option value="">All categories</option></select>
+      <button class="pri adm hidden" data-add="post">Add post</button></div></div>
+    <div id="plan"></div>
+  </section>
+
+  <section class="view" id="v-recs">
+    <div class="row"><h2>Recommendations</h2><button class="pri adm hidden" data-add="rec">Add recommendation</button></div>
+    <p class="small" style="margin-top:-6px">Things we suggest doing outside the posts and ads themselves. Mark each one as you go, so we both know where it stands.</p>
+    <div id="recSum" class="chips" style="margin-bottom:12px"></div>
+    <div class="cards" id="recs"></div>
   </section>
 
   <section class="view" id="v-updates">
